@@ -130,3 +130,161 @@ def build_lines(groups: list[ChapterGroup]) -> list[ChapterLine]:
         if line.kind == "line" and counts[(line.group, line.text)] > 1:
             line.meta = f"(ID:{line.chapter_id})"
     return lines
+
+
+def line_weight(line: ChapterLine) -> float:
+    """Render-height units: a version band and a two-line ID row cost more."""
+    if line.kind == "group":
+        return 1.7
+    if line.kind == "ghost":
+        return 1.0
+    if line.kind == "line" and line.meta.startswith("(ID:"):
+        return 1.7
+    return 1.0
+
+
+def _weight_of(lines: list[ChapterLine]) -> float:
+    return sum(line_weight(line) for line in lines)
+
+
+def _split_block(block: list[ChapterLine]) -> list[list[ChapterLine]]:
+    """Split one oversized version into balanced pages, repeating its band."""
+    head, rows = block[0], block[1:]
+    if not rows:
+        return [block]
+
+    head_weight = line_weight(head)
+    rows_weight = _weight_of(rows)
+    pages_needed = 1
+    while rows_weight + pages_needed * head_weight > pages_needed * CHAPTER_PAGE_WEIGHT:
+        pages_needed += 1
+
+    target = (rows_weight + pages_needed * head_weight) / pages_needed
+    available = max(target - head_weight, 1.0)
+
+    chunks: list[list[ChapterLine]] = []
+    current: list[ChapterLine] = []
+    weight = 0.0
+    for row in rows:
+        row_weight = line_weight(row)
+        if current and weight + row_weight > available and len(chunks) < pages_needed - 1:
+            chunks.append(current)
+            current, weight = [], 0.0
+        current.append(row)
+        weight += row_weight
+    if current:
+        chunks.append(current)
+    while len(chunks) < pages_needed:
+        chunks.append([])
+
+    pages = []
+    for index, chunk in enumerate(chunks):
+        if index == 0:
+            band = head
+        else:
+            band = ChapterLine(
+                kind="group",
+                text=f"{head.text}（续）",
+                meta=head.meta,
+                group=head.group,
+            )
+        pages.append([band] + chunk)
+    return pages
+
+
+def paginate(lines: list[ChapterLine]) -> list[list[ChapterLine]]:
+    """Split lines into pages, keeping versions together where possible.
+
+    A version that fits in the remaining budget is appended; one that does not
+    fit but fits a whole page starts a new page; one larger than a page is split
+    into balanced pages whose band is repeated with a ``（续）`` suffix.
+    Single-version lists have no bands and are simply weight-chunked.
+    """
+    if not lines:
+        return []
+
+    if not any(line.kind == "group" for line in lines):
+        pages: list[list[ChapterLine]] = []
+        current: list[ChapterLine] = []
+        weight = 0.0
+        for line in lines:
+            line_w = line_weight(line)
+            if current and weight + line_w > CHAPTER_PAGE_WEIGHT:
+                pages.append(current)
+                current, weight = [], 0.0
+            current.append(line)
+            weight += line_w
+        if current:
+            pages.append(current)
+        return pages
+
+    blocks: list[list[ChapterLine]] = []
+    for line in lines:
+        if line.kind == "group" or not blocks:
+            blocks.append([line])
+        else:
+            blocks[-1].append(line)
+
+    pages = []
+    current, weight = [], 0.0
+    for block in blocks:
+        block_weight = _weight_of(block)
+        if current and weight + block_weight > CHAPTER_PAGE_WEIGHT:
+            pages.append(current)
+            current, weight = [], 0.0
+        if block_weight <= CHAPTER_PAGE_WEIGHT:
+            current.extend(block)
+            weight += block_weight
+        else:
+            if current:
+                pages.append(current)
+                current, weight = [], 0.0
+            pages.extend(_split_block(block))
+    if current:
+        pages.append(current)
+    return pages
+
+
+def fmt_text_line(line: ChapterLine) -> str:
+    """Plain-text rendering of one line, without the leading page header."""
+    if line.kind == "ghost":
+        return f"▼ {line.text}（续）"
+    if line.kind == "group":
+        return f"▼ {line.text} · {line.meta}" if line.meta else f"▼ {line.text}"
+    suffix = f" {line.meta}" if line.meta else ""
+    return f"  {line.text}{suffix}"
+
+
+def chunk_page(page: list[ChapterLine], limit: int = 1500) -> list[list[ChapterLine]]:
+    """Split one page into chat messages, repeating version context."""
+    if not page:
+        return []
+
+    chunks: list[list[ChapterLine]] = []
+    current: list[ChapterLine] = []
+    size = 0
+    for line in page:
+        cost = len(fmt_text_line(line)) + 1
+        if current and size + cost > limit:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(line)
+        size += cost
+    if current:
+        chunks.append(current)
+
+    # Never leave a version band as the last line of a message.
+    for index in range(len(chunks) - 1):
+        while chunks[index] and chunks[index][-1].kind == "group":
+            chunks[index + 1].insert(0, chunks[index].pop())
+
+    # A message that continues a version restates it as a ghost band.
+    for index in range(1, len(chunks)):
+        if not chunks[index]:
+            continue
+        first = chunks[index][0]
+        if first.kind not in ("group", "ghost") and first.group:
+            chunks[index].insert(
+                0, ChapterLine(kind="ghost", text=first.group, group=first.group)
+            )
+    return chunks

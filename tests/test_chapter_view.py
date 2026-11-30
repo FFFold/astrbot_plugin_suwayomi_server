@@ -2,10 +2,16 @@
 import time
 
 from plugin_pkg.suwayomi.chapter_view import (
+    CHAPTER_PAGE_WEIGHT,
     UNNAMED_GROUP,
+    ChapterLine,
     build_lines,
+    chunk_page,
+    fmt_text_line,
     fmt_upload_date,
     group_chapters,
+    line_weight,
+    paginate,
 )
 from plugin_pkg.suwayomi.models import Chapter
 
@@ -109,3 +115,70 @@ def test_build_lines_does_not_add_id_across_groups():
     ]
     lines = [line for line in build_lines(group_chapters(chapters)) if line.kind == "line"]
     assert all(line.meta == "" for line in lines)
+
+
+def _lines(group, n, start=1):
+    return (
+        [ChapterLine(kind="group", text=group, meta="", group=group)]
+        + [
+            ChapterLine(kind="line", text=f"#{i} 第{i}话", chapter_id=i, group=group)
+            for i in range(start, start + n)
+        ]
+    )
+
+
+def test_paginate_keeps_group_together_when_it_fits():
+    pages = paginate(_lines("连载", 40) + _lines("单行本", 10, 41))
+    assert len(pages) == 1
+    assert pages[0][0].kind == "group"
+
+
+def test_paginate_splits_oversized_group_evenly_with_continuation():
+    pages = paginate(_lines("连载", 200))
+    assert len(pages) == 2
+    assert pages[1][0].kind == "group"
+    assert pages[1][0].text == "连载（续）"
+    sizes = [sum(1 for line in page if line.kind == "line") for page in pages]
+    assert abs(sizes[0] - sizes[1]) <= 1
+
+
+def test_paginate_never_ends_page_with_group_header():
+    pages = paginate(_lines("连载", 200))
+    assert all(page[-1].kind != "group" for page in pages)
+
+
+def test_paginate_without_group_lines_fills_budget():
+    lines = [ChapterLine("line", f"#{i} 第{i}话", "", i) for i in range(1, 301)]
+    pages = paginate(lines)
+    assert len(pages) == 3
+    assert all(len(page) <= CHAPTER_PAGE_WEIGHT for page in pages)
+
+
+def test_paginate_page_weight_within_budget():
+    pages = paginate(_lines("连载", 200))
+    for page in pages:
+        assert sum(line_weight(line) for line in page) <= CHAPTER_PAGE_WEIGHT + 1e-9
+
+
+def test_fmt_text_line_renders_group_and_chapter():
+    assert (
+        fmt_text_line(ChapterLine("group", "连载", "95 话 · 更新 11-28"))
+        == "▼ 连载 · 95 话 · 更新 11-28"
+    )
+    assert fmt_text_line(ChapterLine("ghost", "连载")) == "▼ 连载（续）"
+    assert fmt_text_line(ChapterLine("line", "#1 第1话")) == "  #1 第1话"
+    assert fmt_text_line(ChapterLine("line", "#5", "(ID:9)")) == "  #5 (ID:9)"
+
+
+def test_chunk_page_repeats_group_header_on_continuation():
+    page = _lines("连载", 120)[:60]
+    chunks = chunk_page(page, limit=120)
+    assert len(chunks) > 1
+    assert chunks[1][0].kind == "ghost"
+    assert chunks[1][0].text == "连载"
+
+
+def test_chunk_page_does_not_end_chunk_with_group_header():
+    page = _lines("连载", 40) + _lines("单行本", 40, 41)
+    chunks = chunk_page(page, limit=60)
+    assert all(chunk[-1].kind != "group" for chunk in chunks)

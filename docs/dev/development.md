@@ -175,7 +175,7 @@ bgm.tv 模糊搜索解析官方译名/别名（top-5 条目 + 日文字形变体
 #### `suwayomi/chapter_view.py` — 章节列表展示模型
 
 - 纯数据（无网络、无渲染），文本列表与 T2I 卡片共用同一套分组与分页结果
-- `group_chapters(chapters)` — 按 `scanlator` 分桶（空值归「未标注」，组名过 `sanitize_for_message(limit=20)`）；版本按 `latest_upload` 降序（同值按最大 `source_order`、组名），组内按 `source_order` 升序
+- `group_chapters(chapters)` — 按清洗后的完整 `scanlator` 分桶（空值归「未标注」，显示名截到 20 字）；时间戳统一归一化为毫秒；版本按 `latest_upload` 降序（同值按最大 `source_order`、组名），组内按 `source_order` 升序
 - `build_lines(groups)` — 生成 `ChapterLine(kind, text, meta, chapter_id, group)`：`group` 为版本头（`N 话 · 更新 MM-DD`，跨年 `YYYY-MM-DD`），`line` 为 `#N 名称`；章节行始终带 `#N`，`(ID:x)` 仅在同组内文本完全重复时追加；单版本不产生版本头
 - `paginate(lines)` — 按版本边界装箱（每页权重上限 `CHAPTER_PAGE_WEIGHT=130`）；整组放不下但不超过一页时另起一页，超一页的版本组内均衡切分并在续页重复 `（续）` 版本头；无版本头的单版本列表按权重直接切页
 - `chunk_page(page, limit=1500)` / `fmt_text_line(line)` — 文本消息切分（续消息重复版本头、消息不以版本头结尾）与单行格式化
@@ -205,7 +205,7 @@ bgm.tv 模糊搜索解析官方译名/别名（top-5 条目 + 日文字形变体
 - `embed_covers(client, items)` — 复用 `utils/downloader.download_images` 并发下载封面（带认证头，同源策略与 `download_cover` 一致），PIL 压缩为 320px 宽 JPEG 后以 base64 data URL 嵌入；失败置 `cover_data_url=None`（模板渲染占位块）
 - `render_card(html_render, tmpldata, timeout)` — `asyncio.wait_for` 包裹 `html_render(return_url=False)`，880px 宽 JPEG q95、1.8x 设备像素比（约 1584px 物理宽）；任何异常/超时返回 `None`（调用方回退纯文本）
 - `CardCache` — 以 `sha1(tmpldata)` 为键的 TTL 内存缓存（默认 600s），避免相同查询重复渲染；缓存文件由 `schedule_cleanup_file` 延后清理
-- 命令接入统一套路：开关开 → `embed_covers` → `render_card_cached`（成功 `yield` 图片 / 失败回退原文本）
+- 命令接入统一套路：开关开 → `embed_covers` → `render_card_cached`（成功 `yield` 图片 / 失败回退原文本）；章节列表按页循环渲染，某页失败后该页及后续页改走文本
 - 渲染器由 `main.py` 的 `_card_render_fn()` 注入：`t2i_source=system` 用 `Star.html_render`（AstrBot 全局 T2I 配置），`t2i_source=custom` 用 `suwayomi/t2i.py` 的独立端点渲染器；渲染失败进入 5 分钟冷却（`_card_cooldown_until`）
 
 #### `suwayomi/t2i.py` — 独立 T2I 端点客户端

@@ -45,21 +45,18 @@
   插件两条查询（`client.get_chapters` 的 DB 查询与 `fetch_chapters` 的 mutation）
   都没有取它，`Chapter` dataclass 也没有。
 - 章节数据每次从 Suwayomi 读取，不走 AstrBot KV 缓存，因此加字段不需要数据迁移。
-- 文本与卡片是两条渲染路径：卡片走 `cards.build_chapter_cards`，文本在 `main`
-  里按 1500 字符切块。两条路径共用同一套分页结果。
-- 现状：最多发送 `MAX_CHAPTER_CARDS = 4` 张卡片，其余行拼成文本尾部发送。
-  本设计保留这个“卡片上限 + 文本补齐”的投递方式，只把分页改成按版本边界。
+- 文本与卡片是两条渲染路径：文本由 `chapter_view.chunk_page` 切分，卡片由
+  `cards.build_chapter_card` 逐页渲染。两条路径共用同一套分页结果。
+- 改造前最多发送 4 张卡片，其余行拼成文本尾部发送。本设计保留“前 4 页卡片 +
+  剩余页文本”的投递方式，只把分页改成按版本边界。
 - 卡片缓存 `CardCache` 以 tmpldata 的 sha1 为键，分页后每页 tmpldata 不同，缓存按页生效。
 
 ## 已实测的卡片布局（本机 T2I http://100.87.49.15:9105）
 
 维持现有 3 列 / 24px 布局（产品判断：现在的手机屏幕完全可读）。manga 106 的
-118 条 + 4 个两行组头 = 1 页，1584×4198，与现状尺寸一致。
+118 条 + 4 个两行组头 = 1 页，1584×4145，与现状尺寸一致。
 
-原型图：
-
-- `C:\Users\Administrator\AppData\Local\Temp\opencode\chapter_card_spike7.jpg`
-  （3 列 / 24px / 保留 `#num` / 组头带话数 / 表头恢复最近更新与简介，1584×4198）
+原型已在本地 T2I 服务验证；临时渲染产物不入库。
 
 已验证的细节：
 
@@ -89,7 +86,7 @@
 
 ```python
 CHAPTER_PAGE_WEIGHT = 130     # 每页权重预算（等于一张卡片的容量）
-MAX_CARD_PAGES = 4            # 沿用 MAX_CHAPTER_CARDS：超过后改发文本页
+MAX_CARD_PAGES = 4            # 超过后改发文本页
 CARD_COLUMNS = 3              # 章节卡片列数（现有值）
 
 @dataclass
@@ -120,13 +117,12 @@ def fmt_upload_date(ts) -> str
 **行格式**：
 
 - 组头：第一行 `▼ 连载`，第二行 `95 话 · 更新 11-28`（单位统一用“话”，不区分卷）。
-- 章节：始终 `#17 第17话` / `#5 番外5（47.5）`。Suwayomi 的 `isDownloaded` 与插件自身的打包下载无关，列表不展示该状态。
+- 章节：始终 `#17 第17话` / `#5 番外5（47.5）`。
 - ID 标注：仅当**同组内**最终显示文本完全重复时，追加 ` (ID:123)`；跨组重复不标注，
   由组头和续标题提供上下文。
 - 只有 1 个版本时不输出组头，行为接近现状。
 
-**权重**：组头 1.7、续标题 1.0、普通行 1.0、带 ID 行 1.7（与现有
-`_row_weight` 一致，续标题是单行）。
+**权重**：组头 1.7、续标题 1.0、普通行 1.0、带 ID 行 1.7（续标题按单行计权）。
 
 **日期显示**：Suwayomi 的 `uploadDate` 是 epoch 毫秒（生产数据为 13 位），但
 测试夹具与部分旧数据可能是秒。统一用 `chapter_view.fmt_upload_date(ts)`：
@@ -171,8 +167,8 @@ def fmt_upload_date(ts) -> str
 - 模板 `CARD_TEMPLATE` 的 `chapter` 分支支持 `line.group` / `line.ghost`：
   组头渲染为 `.row-group`（浅蓝条），续标题渲染为 `.row-group.ghost`（虚线分隔，
   无底色，灰字）。
-- `build_chapter_cards(manga, page_lines)` 改为接收 `ChapterLine` 列表并返回
-  单张卡片 tmpldata；不再返回 `tail`（尾部文本由分页结果直接生成）。
+- `build_chapter_card(manga, page, page_no, page_count)` 接收一页 `ChapterLine`
+  并返回单张卡片 tmpldata；不再返回 `tail`（尾部文本由分页结果直接生成）。
 - `CHAPTER_LINES_PER_CARD` / `MAX_CHAPTER_CARDS` 由
   `chapter_view.CHAPTER_PAGE_WEIGHT` / `MAX_CARD_PAGES` 取代（数值沿用 130 / 4）。
 
@@ -256,6 +252,5 @@ def fmt_upload_date(ts) -> str
 
 ## 留给实现者的决定
 
-- 组头/续标题的具体 CSS 间距可微调（原型已给出可用值）。
-- 是否保留 `CHAPTER_LINES_PER_CARD` 作为兼容别名（若没有外部引用可删除）。
+- 组头/续标题的具体 CSS 间距可微调（当前实现已给出可用值）。
 - 文本页内 1500 字符切分点的具体选择（不得把组头留在消息末尾）。

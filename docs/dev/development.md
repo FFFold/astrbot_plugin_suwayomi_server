@@ -16,6 +16,7 @@ astrbot_suwayomi_server/
 │   ├── config.py              # 分组配置读写、旧版平铺配置迁移（get/set/flatten/migrate）
 │   ├── models.py              # 数据模型定义
 │   ├── service.py             # 业务逻辑层（漫画/章节解析、缓存策略、格式化）
+│   ├── chapter_view.py        # 章节列表展示模型（scanlator 分组、版本组头、按版本分页、文本行）
 │   ├── ranking.py             # 搜索相关度打分器（归一化 + 五级证据，纯函数零依赖）
 │   ├── bangumi.py             # Bangumi 别名解析（简称→官方名、镜像回退链、探针构建）
 │   ├── cards.py               # 指令结果卡片（T2I 模板、数据准备、简介清洗、封面嵌入、渲染缓存）
@@ -55,7 +56,8 @@ astrbot_suwayomi_server/
 │   ├── test_ai_service.py     # Agent Tool 服务层单元测试
 │   ├── test_ai_tools.py       # AstrBot Tool call() 调度回归测试
 │   ├── test_help.py           # 帮助与工具描述中的章节选择写法回归测试
-│   ├── test_list_chapters.py  # /漫画 章节 封面逻辑单元测试
+│   ├── test_list_chapters.py  # /漫画 章节 分组、卡片上限/文本回退与封面逻辑
+│   ├── test_chapter_view.py   # 分组/行构建/版本分页/文本切分单元测试
 │   ├── test_config.py         # 分组配置读写与旧版配置迁移单元测试
 │   ├── test_config_reset.py   # 配置回退/重置单元测试
 │   ├── test_service.py        # service 业务函数单元测试
@@ -170,6 +172,15 @@ bgm.tv 模糊搜索解析官方译名/别名（top-5 条目 + 日文字形变体
 - 缓存管理：`get_chapter_timestamp` / `set_chapter_timestamp`（模块级 `asyncio.Lock` 串行化读-改-写，防并发覆盖）；通用 TTL 缓存助手 `ttl_cache_store` / `ttl_cache_lookup`
 - 常量：`STATUS_EMOJI`、`KV_CHAPTER_TS`
 
+#### `suwayomi/chapter_view.py` — 章节列表展示模型
+
+- 纯数据（无网络、无渲染），文本列表与 T2I 卡片共用同一套分组与分页结果
+- `group_chapters(chapters)` — 按清洗后的完整 `scanlator` 分桶（空值归「未标注」，显示名截到 20 字）；时间戳统一归一化为毫秒；版本按 `latest_upload` 降序（同值按最大 `source_order`、组名），组内按 `source_order` 升序
+- `build_lines(groups)` — 生成 `ChapterLine(kind, text, meta, chapter_id, group)`：`group` 为版本头（`N 话 · 更新 MM-DD`，跨年 `YYYY-MM-DD`），`line` 为 `#N 名称`；章节行始终带 `#N`，`(ID:x)` 仅在同组内文本完全重复时追加；单版本不产生版本头
+- `paginate(lines)` — 按版本边界装箱（每页权重预算 `CHAPTER_PAGE_WEIGHT=130`，列首续标题在渲染时另计、至多 +2）；整组放不下但不超过一页时另起一页，超一页的版本组内均衡切分并在续页重复 `（续）` 版本头；无版本头的单版本列表按权重直接切页
+- `chunk_page(page, limit=1500)` / `fmt_text_line(line)` — 文本消息切分（续消息重复版本头、消息不以版本头结尾）与单行格式化
+- `fmt_upload_date(ts)` — 兼容毫秒/秒时间戳，0/非法值返回空串；本地时区，同年 `%m-%d`、跨年 `%Y-%m-%d`
+
 #### `suwayomi/ai_service.py` / `suwayomi/ai_tools.py` — Agent Tool 层
 
 - `ai_tools.py` 使用显式 JSON Schema 定义并注册六个 Tool：`suwayomi_search_manga`、`suwayomi_get_chapters`、`suwayomi_send_chapter`、`suwayomi_subscribe_manga`、`suwayomi_get_subscriptions`、`suwayomi_unsubscribe_manga`
@@ -190,11 +201,11 @@ bgm.tv 模糊搜索解析官方译名/别名（top-5 条目 + 日文字形变体
 #### `suwayomi/cards.py` — 指令结果卡片（T2I 渲染）
 
 - `CARD_TEMPLATE` — 单个 Jinja2 HTML 模板字符串，含 7 种卡片变体（搜索/订阅确认/批量订阅/我的订阅/更新/章节头部/章节续卡），远程 T2I 服务端原生渲染
-- `build_*` 数据准备纯函数 — 生成 `tmpldata`，标题/章节名等用户可控文本统一 `html.escape()`；漫画简介经 `clean_description` 清洗（去 HTML 标签/实体、折叠空白、截断）后转义，章节列表、订阅确认、更新通知卡片均展示；`build_chapter_cards(manga, lines)` 按 `CHAPTER_LINES_PER_CARD=130` 切块（三列，最多 `MAX_CHAPTER_CARDS=4` 张），超限行原样返回作文本尾部
+- `build_*` 数据准备纯函数 — 生成 `tmpldata`，标题/章节名等用户可控文本统一 `html.escape()`；漫画简介经 `clean_description` 清洗（去 HTML 标签/实体、折叠空白、截断）后转义，章节列表、订阅确认、更新通知卡片均展示；`build_chapter_card(manga, page, page_no, page_count)` 把 `chapter_view` 的一页 `ChapterLine` 渲染成一张卡（三列；版本头 `▼ 名称` + `N 话 · 更新 日期`；跨列时插入灰色 `名称（续）` 虚线条；第一页带完整表头，续页用 `章节续 (i/n)` 迷你头部）
 - `embed_covers(client, items)` — 复用 `utils/downloader.download_images` 并发下载封面（带认证头，同源策略与 `download_cover` 一致），PIL 压缩为 320px 宽 JPEG 后以 base64 data URL 嵌入；失败置 `cover_data_url=None`（模板渲染占位块）
 - `render_card(html_render, tmpldata, timeout)` — `asyncio.wait_for` 包裹 `html_render(return_url=False)`，880px 宽 JPEG q95、1.8x 设备像素比（约 1584px 物理宽）；任何异常/超时返回 `None`（调用方回退纯文本）
 - `CardCache` — 以 `sha1(tmpldata)` 为键的 TTL 内存缓存（默认 600s），避免相同查询重复渲染；缓存文件由 `schedule_cleanup_file` 延后清理
-- 命令接入统一套路：开关开 → `embed_covers` → `render_card_cached`（成功 `yield` 图片 / 失败回退原文本）
+- 命令接入统一套路：开关开 → `embed_covers` → `render_card_cached`（成功 `yield` 图片 / 失败回退原文本）；章节列表按页循环渲染，某页失败后该页及后续页改走文本
 - 渲染器由 `main.py` 的 `_card_render_fn()` 注入：`t2i_source=system` 用 `Star.html_render`（AstrBot 全局 T2I 配置），`t2i_source=custom` 用 `suwayomi/t2i.py` 的独立端点渲染器；渲染失败进入 5 分钟冷却（`_card_cooldown_until`）
 
 #### `suwayomi/t2i.py` — 独立 T2I 端点客户端
@@ -457,6 +468,17 @@ updater.check_updates() 检测到新章节 → 遍历订阅者：
       ├─ pack_zip/pack_pdf/pack_cbz() 打包
       ├─ context.send_message() 发送文件
       └─ schedule_cleanup() 清理
+```
+
+**章节列表流程：**
+```
+用户输入 → list_chapters() → service.resolve_manga() → service.get_or_fetch_chapters()
+         → chapter_view.group_chapters()（按 scanlator 分组，最新版本在前）
+         → chapter_view.build_lines()（版本头 + #N 章节行，同组重复文本才加 ID）
+         → chapter_view.paginate()（按版本边界切页，每页权重上限 130）
+         ├─ 卡片开启：前 4 页各渲染一张 build_chapter_card()；剩余页转文本；
+         │             某页渲染失败 → 该页及后续页转文本
+         └─ 纯文本：chapter_view.chunk_page() 每页切成 ≤1500 字消息
 ```
 
 ## 开发环境

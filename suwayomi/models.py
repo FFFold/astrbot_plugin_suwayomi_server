@@ -64,6 +64,7 @@ class Chapter:
     source_order: int = 0
     manga_id: int = 0
     page_count: int = 0
+    scanlator: str = ""
 
     @classmethod
     def from_dict(cls, d: dict) -> Chapter:
@@ -77,6 +78,7 @@ class Chapter:
             source_order=int(d.get("sourceOrder", 0)),
             manga_id=int(d.get("mangaId", 0)),
             page_count=int(d.get("pageCount", 0)),
+            scanlator=(d.get("scanlator") or "").strip(),
         )
 
 

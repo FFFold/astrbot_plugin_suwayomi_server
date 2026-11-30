@@ -292,6 +292,9 @@ def _usage_line(cmd: str, manga_name_or_id: str, tail: str) -> str:
 def _chapter_choice_line(chapter: Chapter) -> str:
     name = sanitize_for_message(chapter.name, limit=80)
     head = f"#{fmt_chapter_num(chapter.chapter_number)} {name}".strip()
+    scanlator = sanitize_for_message(chapter.scanlator, limit=20)
+    if scanlator:
+        head += f" · {scanlator}"
     return f"  {head} (ID:{chapter.id})"
 
 

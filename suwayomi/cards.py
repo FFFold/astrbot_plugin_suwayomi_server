@@ -15,11 +15,12 @@ import json
 import math
 import re
 import time
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
 
 from . import PLUGIN_NAME
+from .chapter_view import ChapterLine, line_weight
 from .service import STATUS_EMOJI
 
 if TYPE_CHECKING:
@@ -30,8 +31,6 @@ if TYPE_CHECKING:
 # 手机 2x/3x 屏上文字与封面保持锐利。
 CARD_WIDTH = 880
 COVER_WIDTH = 320
-CHAPTER_LINES_PER_CARD = 130
-MAX_CHAPTER_CARDS = 4
 # 卡片上的简介按纯文本展示，最多保留这么多字符（配合 CSS 行数钳制）。
 SYNOPSIS_MAX_CHARS = 150
 
@@ -127,6 +126,15 @@ CARD_TEMPLATE = """
          font-size:24px; color:#3a3f4b; line-height:1.8; overflow:hidden; }
   .row-main { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .row-id { color:#8a8f9d; font-size:20px; line-height:1.5; }
+  .row-group { background:#eef3ff; border-radius:8px; padding:4px 10px; margin:12px 0 8px; }
+  .row-group.ghost { background:transparent; padding:0 0 4px; margin:0 0 6px;
+                     border-bottom:1px dashed #c9d4ea; }
+  .row-group .g-name { font-size:23px; font-weight:700; color:#4f7cff;
+                       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row-group .g-meta { font-size:18px; color:#7c86a2; line-height:1.4;
+                       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row-group.ghost .g-name { font-size:21px; color:#8a94ac; font-weight:600; }
+  .col > .row-group:first-child { margin-top:0; }
   .mini-head { display:flex; align-items:center; gap:20px; background:#fff; border-radius:20px;
                padding:16px 24px; box-shadow:0 2px 6px rgba(0,0,0,.05); }
   .mini-title { font-size:28px; font-weight:700; }
@@ -248,7 +256,7 @@ CARD_TEMPLATE = """
   {% if chunks %}
   <div class="cols">
     {% for col in chunks %}
-    <div class="col">{% for line in col %}<div class="row"><div class="row-main">{{ line.main }}</div>{% if line.id %}<div class="row-id">{{ line.id }}</div>{% endif %}</div>{% endfor %}</div>
+    <div class="col">{% for line in col %}{% if line.group %}<div class="row-group{% if line.ghost %} ghost{% endif %}"><div class="g-name">{{ line.main }}</div>{% if line.meta %}<div class="g-meta">{{ line.meta }}</div>{% endif %}</div>{% else %}<div class="row"><div class="row-main">{{ line.main }}</div>{% if line.meta %}<div class="row-id">{{ line.meta }}</div>{% endif %}</div>{% endif %}{% endfor %}</div>
     {% endfor %}
   </div>
   {% endif %}
@@ -334,69 +342,33 @@ def build_subscriptions_card(rows: list[dict]) -> dict:
     return {"card_type": "subscriptions", "rows": cleaned}
 
 
-_ID_TAG_RE = re.compile(r"\s*\(ID:\d+\)\s*$")
+def _split_page_columns(page: list[ChapterLine], n: int = 3) -> list[list[dict]]:
+    """Split one page into n columns preserving reading order and height balance.
 
-# ID 行渲染两行（标题 43.2px = 24px×1.8 + ID 行 30px = 20px×1.5），
-# 与普通单行的行高比 = 73.2 / 43.2 ≈ 1.694，取 1.7。
-_ROW_ID_WEIGHT = 1.7
-
-# 章节卡一行：main 为标题（可省略号截断），id 为行尾灰色 ID 标注（可空）。
-class CardLine(TypedDict):
-    main: str
-    id: str
-
-
-def _row_weight(line: str | CardLine) -> float:
-    """Render-height units of a chapter line.
-
-    Rows carrying an ``(ID:xxx)`` tag render on two lines (title + gray ID
-    line) and take ~1.7x the height of a plain row; the weight mirrors the
-    actual CSS height ratio so chunking/column splitting balances rendered
-    height, not line count. Accepts raw line strings or the dict rows
-    produced by ``_chapter_row``.
+    Each column gets a contiguous slice of the page (column 1 first, column 2
+    next, ...) so columns read top-to-bottom in the same order as the plain
+    text. A column that starts mid-version gets a ghost ``（续）`` band so the
+    reader never loses which version the rows belong to.
     """
-    if isinstance(line, dict):
-        return _ROW_ID_WEIGHT if line.get("id") else 1.0
-    return _ROW_ID_WEIGHT if _ID_TAG_RE.search(line) else 1.0
-
-
-def _chunk_by_weight(lines: list[str], budget: int) -> list[list[str]]:
-    """Split lines into chunks whose total weight stays within ``budget``."""
-    chunks: list[list[str]] = []
-    cur: list[str] = []
-    weight = 0
-    for line in lines:
-        w = _row_weight(line)
-        if cur and weight + w > budget:
-            chunks.append(cur)
-            cur, weight = [], 0
-        cur.append(line)
-        weight += w
-    if cur:
-        chunks.append(cur)
-    return chunks
-
-
-def _split_columns(lines: list[CardLine], n: int = 3) -> list[list[CardLine]]:
-    """Split card lines into n columns preserving reading order and height balance.
-
-    Each column gets a contiguous slice of lines (column 1 first, column 2
-    next, ...) so columns read top-to-bottom in the same order as the
-    plain-text list. Slicing is weighted by ``_row_weight`` so columns with
-    many two-line ID rows do not end up visibly taller than others.
-    """
-    if not lines:
+    if not page:
         return [[] for _ in range(n)]
-    total = sum(_row_weight(line) for line in lines)
+
+    total = sum(line_weight(line) for line in page)
     target = math.ceil(total / n)
-    cols: list[list[CardLine]] = []
-    cur: list[CardLine] = []
+    cols: list[list[ChapterLine]] = []
+    cur: list[ChapterLine] = []
     weight = 0.0
-    for line in lines:
-        w = _row_weight(line)
+    for line in page:
+        w = line_weight(line)
         # 达到或超过目标才切列（而不是"预测下一行会超就切"）：
         # 单行权重大时后者会产出单行孤列，让尾列堆积。
-        if cur and weight >= target and len(cols) < n - 1:
+        # 版本头后必须至少跟一行，否则组头会被孤立在列尾。
+        if (
+            cur
+            and weight >= target
+            and len(cols) < n - 1
+            and cur[-1].kind != "group"
+        ):
             cols.append(cur)
             cur, weight = [], 0.0
         cur.append(line)
@@ -405,75 +377,76 @@ def _split_columns(lines: list[CardLine], n: int = 3) -> list[list[CardLine]]:
         cols.append(cur)
     while len(cols) < n:
         cols.append([])
-    return cols
+
+    rendered: list[list[dict]] = []
+    running = ""
+    for col in cols:
+        rows: list[dict] = []
+        if col and col[0].kind not in ("group", "ghost") and running:
+            rows.append({
+                "main": html.escape(f"{running}（续）"),
+                "meta": "",
+                "group": True,
+                "ghost": True,
+            })
+        for line in col:
+            if line.kind in ("group", "ghost"):
+                if line.kind == "group":
+                    running = line.text.removesuffix("（续）")
+                    main = f"▼ {line.text}"
+                else:
+                    main = f"▼ {line.text}（续）"
+                rows.append({
+                    "main": html.escape(main),
+                    "meta": html.escape(line.meta),
+                    "group": True,
+                    "ghost": line.kind == "ghost",
+                })
+            else:
+                rows.append({
+                    "main": html.escape(line.text),
+                    "meta": html.escape(line.meta),
+                    "group": False,
+                    "ghost": False,
+                })
+        rendered.append(rows)
+    return rendered
 
 
-def _chapter_row(line: str) -> CardLine:
-    """Split a chapter line into (main, id_tag) for single-line truncation.
-
-    Lines like ``#1 单行本：第01卷 (ID:2539)`` become main ``#1 单行本：第01卷``
-    and a fixed ``(ID:2539)`` tag, so the title can be ellipsized without
-    ever hiding the ID users need for ``ID:xxx`` disambiguation.
-    """
-    m = _ID_TAG_RE.search(line)
-    if m:
-        main = line[: m.start()].strip()
-        id_tag = m.group(0).strip()
-    else:
-        main = line
-        id_tag = ""
-    return {"main": html.escape(main), "id": html.escape(id_tag)}
-
-
-def build_chapter_cards(manga: dict, lines: list[str]) -> tuple[list[dict], list[str]]:
-    """Split chapter lines into card tmpldata list plus raw tail text lines.
+def build_chapter_card(
+    manga: dict,
+    page: list[ChapterLine],
+    page_no: int,
+    page_count: int,
+) -> dict:
+    """Build one chapter-list card from one page of lines.
 
     ``manga`` must already carry ``cover_data_url`` (from ``embed_covers``).
-    Chapter ``lines`` are the same strings used for the text fallback (raw,
-    NOT escaped); this function HTML-escapes the ones placed into cards and
-    returns the unescaped overflow as ``tail``.
+    Only the first page shows the full manga header; later pages use the
+    compact continuation header.
     """
-    safe_lines: list[CardLine] = [_chapter_row(line) for line in lines]
-    per_card = CHAPTER_LINES_PER_CARD
-    if not lines:
-        card_count = 1
-        chunks_by_weight = [[]]
-        tail: list[str] = []
-    else:
-        chunks_by_weight = _chunk_by_weight(lines, per_card)
-        card_count = min(MAX_CHAPTER_CARDS, len(chunks_by_weight))
-        tail = lines[sum(len(c) for c in chunks_by_weight[:card_count]):]
-
     tags = []
     for t in manga.get("tags", []):
         if isinstance(t, str):
             tags.append({"text": html.escape(t), "class": "status-default"})
         else:
             tags.append({"text": html.escape(t["text"]), "class": t.get("class", "status-default")})
-    base = {
+
+    card = {
         "card_type": "chapter",
         "cover_data_url": manga.get("cover_data_url"),
         "title": html.escape(manga["title"]),
+        "chunks": _split_page_columns(page),
     }
-    cards = []
-    offset = 0
-    for i in range(card_count):
-        chunk = chunks_by_weight[i]
-        card_lines = safe_lines[offset:offset + len(chunk)]
-        offset += len(chunk)
-        chunks = _split_columns(card_lines)
-        if i == 0:
-            card = dict(base, is_continuation=False)
-            card["meta"] = html.escape(manga.get("meta", ""))
-            card["tags"] = tags
-            card["synopsis"] = html.escape(clean_description(manga.get("description")))
-            card["chunks"] = chunks
-        else:
-            card = dict(base, is_continuation=True)
-            card["continuation"] = f"章节续 ({i + 1}/{card_count})"
-            card["chunks"] = chunks
-        cards.append(card)
-    return cards, tail
+    if page_no <= 1:
+        card["is_continuation"] = False
+        card["meta"] = html.escape(manga.get("meta", ""))
+        card["tags"] = tags
+        card["synopsis"] = html.escape(clean_description(manga.get("description")))
+    else:
+        card["is_continuation"] = True
+        card["continuation"] = f"章节续 ({page_no}/{page_count})"
+    return card
 
 
 def resolve_cover_url(client: Any, thumbnail_url: str | None) -> tuple[str | None, dict | None]:

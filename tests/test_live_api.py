@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from suwayomi.chapter_view import build_lines, group_chapters, paginate
 from suwayomi.client import SuwayomiClient, SuwayomiError
 from suwayomi.models import Chapter, Manga, SearchResult, Source
 from suwayomi.ai_service import (
@@ -900,3 +901,26 @@ async def test_live_index_reference_resolves_to_searched_manga(client):
     )
     assert miss is None and miss_err
     print(f"\n  编号引用: #1 -> {cached.title!r} (ID:{cached.id}); 越界提示: {miss_err!r}")
+
+
+@pytest.mark.asyncio
+async def test_chapter_versions_are_grouped(client):
+    mangas = await client.get_library_mangas()
+    target = None
+    for manga in mangas[:20]:
+        chapters = await client.get_chapters(manga.id)
+        if len({c.scanlator for c in chapters}) >= 2:
+            target = (manga, chapters)
+            break
+    if target is None:
+        pytest.skip("库中没有多版本漫画")
+
+    _manga, chapters = target
+    groups = group_chapters(chapters)
+    assert len(groups) >= 2
+    assert [g.latest_upload for g in groups] == sorted(
+        (g.latest_upload for g in groups), reverse=True
+    )
+    pages = paginate(build_lines(groups))
+    assert pages and all(page[-1].kind != "group" for page in pages)
+    print(f"\n  版本分组: {[g.name for g in groups]} -> {len(pages)} 页")

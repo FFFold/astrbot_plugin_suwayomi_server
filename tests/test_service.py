@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from suwayomi.models import Chapter
 from suwayomi.service import (
+    _chapter_choice_line,
     fmt_chapter_display,
     fmt_chapter_label,
     parse_manga_ref,
@@ -19,6 +20,17 @@ from suwayomi.service import (
 def _ch(name: str, num: float) -> Chapter:
     return Chapter(id=1, url="", name=name, chapter_number=num,
                    source_order=1, upload_date=0)
+
+
+def test_chapter_choice_line_includes_scanlator():
+    chapter = Chapter(id=443, url="", name="第45话", chapter_number=45,
+                      scanlator="连载")
+    assert _chapter_choice_line(chapter) == "  #45 第45话 · 连载 (ID:443)"
+
+
+def test_chapter_choice_line_without_scanlator():
+    chapter = Chapter(id=443, url="", name="第45话", chapter_number=45)
+    assert _chapter_choice_line(chapter) == "  #45 第45话 (ID:443)"
 
 
 class TestFmtChapterDisplay:

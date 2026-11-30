@@ -25,13 +25,21 @@ from .suwayomi.ai_tools import AI_TOOL_NAMES, build_ai_tools, effective_tool_tim
 from .suwayomi.cards import (
     CardCache,
     build_batch_card,
-    build_chapter_cards,
+    build_chapter_card,
     build_search_card,
     build_subscribe_confirm_card,
     build_subscriptions_card,
     build_update_card,
     embed_covers,
     render_card_cached,
+)
+from .suwayomi.chapter_view import (
+    MAX_CARD_PAGES,
+    build_lines,
+    chunk_page,
+    fmt_text_line,
+    group_chapters,
+    paginate,
 )
 from .suwayomi.client import MangaNotFoundError, SuwayomiClient, SuwayomiError
 from .suwayomi.config import config_bool, get_config_value, migrate_legacy_config
@@ -52,8 +60,6 @@ from .suwayomi.service import (
     STATUS_EMOJI,
     _bounded_int,
     fmt_chapter_display,
-    fmt_chapter_label,
-    fmt_chapter_num,
     fmt_delivery_failure_message,
     get_or_fetch_chapters,
     match_source_hint,
@@ -863,6 +869,8 @@ class SuwayomiPlugin(Star):
   例: /漫画 阅读 一拳超人 第5话
   例: /漫画 阅读 ID:151 5
 
+  章节列表按连载/单行本/汉化版分组，多页时自动连续发送
+
   添加 --刷新 强制从源更新章节数据：
   /漫画 章节 <漫画名> --刷新
 
@@ -1599,7 +1607,7 @@ class SuwayomiPlugin(Star):
 
     @manga_group.command("章节")
     async def list_chapters(self, event: AstrMessageEvent, manga_name_or_id: str):
-        """查看漫画章节列表。用法: /漫画 章节 <漫画名或编号> [--刷新]"""
+        """查看漫画章节列表（按连载/单行本/汉化版分组，多页自动连续发送）。用法: /漫画 章节 <漫画名或编号> [--刷新]"""
         try:
             tokens = event.message_str.strip().split()
             try:
@@ -1667,11 +1675,6 @@ class SuwayomiPlugin(Star):
                     yield event.plain_result(no_chapter_msg)
                 return
 
-            chapters.sort(key=lambda ch: ch.source_order)
-            num_count: dict[float, int] = {}
-            for ch in chapters:
-                num_count[ch.chapter_number] = num_count.get(ch.chapter_number, 0) + 1
-
             try:
                 sources = await self.client.get_sources()
                 src_name = next(
@@ -1687,80 +1690,103 @@ class SuwayomiPlugin(Star):
                 src_name = None
             src_tag = f" - {src_name}" if src_name else ""
 
+            groups = group_chapters(chapters)
+            pages = paginate(build_lines(groups)) or [[]]
+            total_pages = len(pages)
+            chapter_count = len(chapters)
+
+            latest_chapter = max(chapters, key=lambda ch: ch.source_order)
+            latest_label = sanitize_for_message(
+                fmt_chapter_display(latest_chapter), limit=40
+            )
+            meta_parts = [src_name or "未知源", f"共 {chapter_count} 话"]
+            card_base = {
+                "title": manga.title,
+                "thumbnail_url": manga.thumbnail_url,
+                "meta": " · ".join(meta_parts),
+                "tags": [{"text": f"最近更新 {latest_label}"}],
+                "description": manga.description,
+            }
+            safe_title = sanitize_for_message(manga.title, limit=80)
+
+            delivered = False
+            cards_sent = 0
             if cards_active:
                 try:
-                    lines_card: list[str] = []
-                    dl_count = 0
-                    for ch in chapters:
-                        dl_mark = " 📥" if ch.is_downloaded else ""
-                        if ch.is_downloaded:
-                            dl_count += 1
-                        lines_card.append(f"{fmt_chapter_label(ch, num_count)}{dl_mark}")
-
-                    latest = fmt_chapter_num(chapters[-1].chapter_number) if chapters else "?"
-                    meta = f"{src_name or '未知源'} · 共 {len(chapters)} 话"
-                    if dl_count:
-                        meta += f" · 本地 {dl_count}"
-                    card_base = {
-                        "title": manga.title,
-                        "thumbnail_url": manga.thumbnail_url,
-                        "meta": meta,
-                        "tags": [{"text": f"最近更新 #{latest}"}],
-                        "description": manga.description,
-                    }
                     (card_base,) = await embed_covers(
                         self.client, [card_base],
                         custom_tmp=get_config_value(self.config, "temp_dir", "").strip(),
                         retries=get_config_value(self.config, "download_retries", 3),
                         concurrency=get_config_value(self.config, "download_concurrency", 6),
                     )
-                    cards_tmpldata, tail_lines = build_chapter_cards(card_base, lines_card)
-                    rendered: list[str] = []
-                    for card_data in cards_tmpldata:
+                    for index, page in enumerate(pages[:MAX_CARD_PAGES], 1):
+                        card_data = build_chapter_card(card_base, page, index, total_pages)
                         path = await self._render_card_result(card_data)
                         if path is None:
-                            rendered = []
                             break
-                        rendered.append(path)
-                    if rendered:
-                        yield event.chain_result([Comp.Image.fromFileSystem(rendered[0])])
-                        for path in rendered[1:]:
-                            await event.send(event.chain_result([Comp.Image.fromFileSystem(path)]))
-                        if tail_lines:
-                            tail_text = "\n".join(tail_lines)
-                            for i in range(0, len(tail_text), 1500):
-                                chunk = tail_text[i:i + 1500]
-                                if i == 0:
-                                    yield event.plain_result(chunk)
-                                else:
-                                    await event.send(event.plain_result(chunk))
+                        image = Comp.Image.fromFileSystem(path)
+                        if index == 1:
+                            yield event.chain_result([image])
+                            delivered = True
+                            cards_sent = index
+                        else:
+                            try:
+                                await event.send(event.chain_result([image]))
+                            except Exception as exc:
+                                # The platform may have accepted the image before
+                                # the ack failed; resending it as text would show
+                                # the same page twice. Treat it as delivered and
+                                # continue with later pages only.
+                                logger.warning(
+                                    f"[{PLUGIN_NAME}] 章节卡片第 {index} 页发送异常，"
+                                    f"按已投递处理以避免重复: {exc}"
+                                )
+                                delivered = True
+                                cards_sent = index
+                                break
+                            delivered = True
+                            cards_sent = index
+                    if cards_sent >= total_pages:
                         if cover_tmp is not None:
                             schedule_cleanup(cover_tmp, delay=60)
                         return
                 except Exception as e:
-                    logger.warning(f"[{PLUGIN_NAME}] 章节卡片渲染失败，回退旧路径: {e}")
+                    logger.warning(f"[{PLUGIN_NAME}] 章节卡片渲染失败，回退文本: {e}")
 
-            safe_title = sanitize_for_message(manga.title, limit=80)
-            header = f"📖「{safe_title}」{src_tag} 章节列表（共 {len(chapters)} 话）:"
-            chunks: list[list[str]] = [[]]
-            for ch in chapters:
-                dl_mark = " 📥" if ch.is_downloaded else ""
-                line = f"  {fmt_chapter_label(ch, num_count)}{dl_mark}"
-                current_len = sum(len(item) for item in chunks[-1]) + len(header)
-                if current_len + len(line) > 1500 and chunks[-1]:
-                    chunks.append([])
-                chunks[-1].append(line)
+            text_start = cards_sent + 1 if delivered else 1
+            payloads: list[str] = []
+            for offset, page in enumerate(pages[text_start - 1:]):
+                page_no = text_start + offset
+                base_header = (
+                    f"📖「{safe_title}」{src_tag} 章节列表"
+                    f"（共 {chapter_count} 话）"
+                )
+                if total_pages > 1:
+                    base_header += f" · 第 {page_no}/{total_pages} 页"
+                # Reserve the header, the continuation suffix and a possible
+                # ghost version band so the finished message stays <= 1500.
+                page_chunks = chunk_page(
+                    page, limit=max(1500 - len(base_header) - 64, 200)
+                )
+                for chunk_no, chunk in enumerate(page_chunks, 1):
+                    header = base_header
+                    if chunk_no > 1:
+                        header += f"（续 {chunk_no}/{len(page_chunks)}）"
+                    body = "\n".join(fmt_text_line(line) for line in chunk)
+                    payloads.append(header + "\n" + body)
 
-            for i, chunk in enumerate(chunks):
-                prefix = header if i == 0 else f"📖「{safe_title}」{src_tag} 章节续 ({i + 1}/{len(chunks)}):"
-                msg = prefix + "\n" + "\n".join(chunk)
-                if i == 0 and cover_path:
-                    schedule_cleanup(cover_tmp, delay=60)
-                    yield event.chain_result([Comp.Image.fromFileSystem(cover_path), Comp.Plain(msg)])
-                elif i == 0:
-                    yield event.plain_result(msg)
+            for text in payloads:
+                if not delivered:
+                    if cover_path:
+                        schedule_cleanup(cover_tmp, delay=60)
+                        yield event.chain_result(
+                            [Comp.Image.fromFileSystem(cover_path), Comp.Plain(text)]
+                        )
+                    else:
+                        yield event.plain_result(text)
+                    delivered = True
                 else:
-                    await event.send(event.plain_result(msg))
+                    await event.send(event.plain_result(text))
 
         except SuwayomiError as e:
             yield event.plain_result(f"获取章节失败: {e}")

@@ -15,6 +15,7 @@ from .service import (
     fmt_chapter_display,
     fmt_chapter_num,
     get_or_fetch_chapters,
+    sanitize_for_message,
     select_search_sources,
 )
 
@@ -133,10 +134,10 @@ def chapter_to_agent_dict(chapter: Chapter) -> dict:
         "chapter_id": chapter.id,
         "chapter_number": chapter.chapter_number,
         "name": fmt_chapter_display(chapter),
+        "scanlator": sanitize_for_message(chapter.scanlator, limit=20),
         "upload_date": chapter.upload_date,
         "page_count": chapter.page_count,
         "source_order": chapter.source_order,
-        "is_downloaded": chapter.is_downloaded,
     }
 
 

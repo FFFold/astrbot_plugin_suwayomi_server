@@ -8,13 +8,11 @@ import plugin_pkg.utils.pusher as pusher_mod
 import pytest
 from plugin_pkg.suwayomi.cards import (
     CARD_TEMPLATE,
-    CHAPTER_LINES_PER_CARD,
-    MAX_CHAPTER_CARDS,
     SYNOPSIS_MAX_CHARS,
     CardCache,
     clean_description,
     build_batch_card,
-    build_chapter_cards,
+    build_chapter_card,
     build_search_card,
     build_subscribe_confirm_card,
     build_subscriptions_card,
@@ -24,6 +22,7 @@ from plugin_pkg.suwayomi.cards import (
     render_card_cached,
     resolve_cover_url,
 )
+from plugin_pkg.suwayomi.chapter_view import ChapterLine
 
 
 def _manga(title="咒术回战", status="ONGOING", thumbnail="/api/v1/manga/1/thumbnail"):
@@ -168,127 +167,93 @@ def test_build_batch_card_marks():
     assert data["rows"][2]["thumbnail_url"] is None
 
 
-def test_build_chapter_cards_single_header_only():
-    cards, tail = build_chapter_cards(
-        {"title": "咒术回战", "cover_data_url": None, "meta": "拷贝漫画 · 3 话",
-         "tags": ["连载中"], "description": "吞下了诅咒的手指，少年踏上讨伐之路。"},
-        ["#1", "#2", "#3"],
+def test_build_chapter_card_renders_first_page_header():
+    data = build_chapter_card(
+        {"title": "咒术回战", "cover_data_url": "x", "meta": "拷贝漫画 · 共 3 话",
+         "tags": [{"text": "最近更新 第3话", "class": "status-default"}],
+         "description": "吞下了诅咒的手指。"},
+        [ChapterLine("line", "#1 第1话", "", 1)],
+        1, 1,
     )
-    assert len(cards) == 1
-    assert tail == []
-    assert cards[0]["is_continuation"] is False
-    # 三列
-    assert len(cards[0]["chunks"]) == 3
-    assert sum(len(c) for c in cards[0]["chunks"]) == 3
-    # 标题保留
-    assert cards[0]["title"] == "咒术回战"
-    # 简介进入章节卡头部
-    assert cards[0]["synopsis"] == "吞下了诅咒的手指，少年踏上讨伐之路。"
+    assert data["is_continuation"] is False
+    assert data["meta"] == "拷贝漫画 · 共 3 话"
+    assert data["tags"][0]["text"] == "最近更新 第3话"
+    assert data["synopsis"] == "吞下了诅咒的手指。"
+    assert len(data["chunks"]) == 3
 
 
-def test_build_chapter_cards_dict_tags_preserve_class():
-    cards, tail = build_chapter_cards(
+def test_build_chapter_card_renders_continuation_head():
+    data = build_chapter_card({"title": "X", "cover_data_url": None},
+                              [ChapterLine("line", "#1")], 2, 3)
+    assert data["is_continuation"] is True
+    assert data["continuation"] == "章节续 (2/3)"
+
+
+def test_build_chapter_card_normalizes_tags():
+    data = build_chapter_card(
         {"title": "X", "cover_data_url": None,
-         "tags": [{"text": "连载中", "class": "status-ongoing"}, "默认样式"]},
-        ["#1"],
+         "tags": [{"text": "最近更新 番外8", "class": "status-ongoing"}, "连载中"]},
+        [], 1, 1,
     )
-    tags = cards[0]["tags"]
-    assert {"text": "连载中", "class": "status-ongoing"} in tags
-    assert {"text": "默认样式", "class": "status-default"} in tags
+    assert data["tags"][0] == {"text": "最近更新 番外8", "class": "status-ongoing"}
+    assert data["tags"][1] == {"text": "连载中", "class": "status-default"}
 
 
-def test_build_chapter_cards_chunks_by_constant():
-    lines = [f"#{i} 章" for i in range(1, CHAPTER_LINES_PER_CARD * 2 + 1)]
-    cards, tail = build_chapter_cards({"title": "X", "cover_data_url": None}, lines)
-    assert len(cards) == 2
-    assert tail == []
-    assert cards[1]["is_continuation"] is True
-    assert cards[1]["continuation"] == "章节续 (2/2)"
-    # 每张卡的行数不超过 per-card 常量
-    for card in cards:
-        total = sum(len(c) for c in card["chunks"])
-        assert total <= CHAPTER_LINES_PER_CARD
+def test_build_chapter_card_marks_group_and_ghost_rows():
+    page = [
+        ChapterLine("group", "连载", "95 话 · 更新 11-28", group="连载"),
+        ChapterLine("line", "#1 第1话", "", 1, "连载"),
+        ChapterLine("group", "单行本", "10 话 · 更新 07-19", group="单行本"),
+        ChapterLine("line", "#1 第1卷", "", 2, "单行本"),
+    ]
+    data = build_chapter_card({"title": "X", "cover_data_url": None}, page, 1, 1)
+    rows = [row for col in data["chunks"] for row in col]
+    groups = [row for row in rows if row["group"]]
+    assert [row["main"] for row in groups] == ["▼ 连载", "▼ 单行本"]
+    assert groups[0]["meta"] == "95 话 · 更新 11-28"
 
 
-def test_build_chapter_cards_tail_and_cap():
-    lines = [f"#{i}" for i in range(1, CHAPTER_LINES_PER_CARD * (MAX_CHAPTER_CARDS + 1) + 10)]
-    cards, tail = build_chapter_cards({"title": "X", "cover_data_url": None}, lines)
-    assert len(cards) == MAX_CHAPTER_CARDS
-    assert len(tail) == len(lines) - CHAPTER_LINES_PER_CARD * MAX_CHAPTER_CARDS
+def test_build_chapter_card_escapes_and_keeps_id():
+    page = [ChapterLine("line", "#1 <b>x</b>", "(ID:7)", 7)]
+    data = build_chapter_card({"title": "X", "cover_data_url": None}, page, 1, 1)
+    row = data["chunks"][0][0]
+    assert row["main"] == "#1 &lt;b&gt;x&lt;/b&gt;"
+    assert row["meta"] == "(ID:7)"
 
 
-def test_build_chapter_cards_escapes_lines():
-    lines = ["#1 章 & 节", "#2 <b>x</b>"]
-    cards, tail = build_chapter_cards({"title": "X", "cover_data_url": None}, lines)
-    flat = [line for col in cards[0]["chunks"] for line in col]
-    assert "章 &amp; 节" in flat[0]["main"]
-    assert "<b>" not in "".join(x["main"] + x["id"] for x in flat)
-    # tail 返回原始行（用于纯文本，不转义）
-    cards2, tail2 = build_chapter_cards({"title": "X", "cover_data_url": None}, ["#1 & x"] * 600)
-    assert tail2 == ["#1 & x"] * (600 - CHAPTER_LINES_PER_CARD * MAX_CHAPTER_CARDS)
+def test_split_page_columns_keeps_reading_order():
+    page = [ChapterLine("line", f"#{i} 第{i}话", "", i) for i in range(1, 7)]
+    data = build_chapter_card({"title": "X", "cover_data_url": None}, page, 1, 1)
+    flat = [row["main"] for col in data["chunks"] for row in col]
+    assert flat == [f"#{i} 第{i}话" for i in range(1, 7)]
+    assert len(data["chunks"]) == 3
 
 
-def test_build_chapter_cards_columns_keep_reading_order():
-    lines = [f"#{i}" for i in range(1, 11)]
-    cards, tail = build_chapter_cards({"title": "X", "cover_data_url": None}, lines)
-    chunks = cards[0]["chunks"]
-    # 连续切片而非轮询：列 1 = #1..#4，列 2 = #5..#8，列 3 = #9..#10
-    flat = [x["main"] for col in chunks for x in col]
-    assert flat == ["#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9", "#10"]
-    assert [x["main"] for x in chunks[0]] == ["#1", "#2", "#3", "#4"]
+def test_build_chapter_card_ghost_on_column_continuation():
+    page = [ChapterLine("group", "连载", "95 话 · 更新 11-28", group="连载")] + [
+        ChapterLine("line", f"#{i} 第{i}话", "", i, "连载") for i in range(1, 13)
+    ]
+    data = build_chapter_card({"title": "X", "cover_data_url": None}, page, 1, 1)
+    ghosts = [row for col in data["chunks"] for row in col if row["ghost"]]
+    assert len(ghosts) == 2
+    assert all(row["main"] == "连载（续）" for row in ghosts)
+    assert data["chunks"][1][0]["ghost"] is True
 
 
-def test_build_chapter_cards_splits_id_tag():
-    cards, tail = build_chapter_cards(
-        {"title": "X", "cover_data_url": None},
-        ["#1 单行本：第01卷 (ID:2539)", "#2 普通章节", "#1 (ID:7)"],
-    )
-    flat = [x for col in cards[0]["chunks"] for x in col]
-    by_main = {x["main"]: x["id"] for x in flat}
-    assert by_main["#1 单行本：第01卷"] == "(ID:2539)"
-    assert by_main["#2 普通章节"] == ""
-    assert by_main["#1"] == "(ID:7)"
+def test_split_page_columns_never_ends_column_with_real_band():
+    from plugin_pkg.suwayomi.cards import _split_page_columns
 
-
-def test_chapter_row_weight():
-    from plugin_pkg.suwayomi.cards import _row_weight
-    assert _row_weight("#1 普通章节") == 1.0
-    assert _row_weight("#1 单行本 (ID:2539)") == 1.7
-
-
-def test_split_columns_balances_id_row_weight():
-    from plugin_pkg.suwayomi.cards import _split_columns
-    # 4 个带 ID 行（权重 1.7×4=6.8）+ 2 个普通行（权重 2）= 8.8 → 每列目标 ceil(8.8/3)=3
-    lines = ["#1 卷 (ID:1)", "#2 卷 (ID:2)", "#3 卷 (ID:3)", "#4 卷 (ID:4)", "#5", "#6"]
-    cols = _split_columns(lines, 3)
-    weights = [sum(1.7 if "(ID:" in ln else 1.0 for ln in c) for c in cols]
-    assert abs(sum(weights) - 8.8) < 1e-9
-    # 列间高度均衡（舍入余量 ≤ 2 行权重）
-    assert max(weights) - min(weights) <= 2 * 1.7
-    # 阅读顺序保持（连续切片）
-    flat = [ln for c in cols for ln in c]
-    assert flat == lines
-
-
-def test_build_chapter_cards_chunks_by_weight():
-    # 每卡预算 130 权重；129 个普通行 + 1 个带 ID 行 = 130.7 权重 → 2 张卡
-    lines = [f"#{i}" for i in range(1, 130)] + ["#130 单行本 (ID:999)"]
-    cards, tail = build_chapter_cards({"title": "X", "cover_data_url": None}, lines)
-    assert len(cards) == 2
-    assert tail == []
-    # 第一张卡权重不超过预算
-    card0_weight = sum(
-        1.7 if x["id"] else 1.0
-        for col in cards[0]["chunks"]
-        for x in col
-    )
-    assert card0_weight <= CHAPTER_LINES_PER_CARD + 1e-9
-
-
-def test_build_chapter_cards_empty_lines_returns_header():
-    cards, tail = build_chapter_cards({"title": "X", "cover_data_url": None}, [])
-    assert len(cards) == 1
-    assert tail == []
+    page = []
+    for name, size, start in (("A", 36, 1), ("B", 15, 37), ("C", 13, 52), ("D", 46, 65)):
+        page.append(ChapterLine("group", name, "N 话", group=name))
+        page.extend(
+            ChapterLine("line", f"#{i} 第{i}话", "", i, name)
+            for i in range(start, start + size)
+        )
+    cols = _split_page_columns(page)
+    for col in cols[:-1]:
+        assert col
+        assert not (col[-1]["group"] and not col[-1]["ghost"])
 
 
 class FakeClient:

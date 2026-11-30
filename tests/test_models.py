@@ -97,6 +97,19 @@ def test_chapter_minimal_fields():
     assert ch.chapter_number == 0.0
 
 
+def test_chapter_from_dict_reads_scanlator():
+    ch = Chapter.from_dict({
+        "id": "7", "url": "", "name": "第1话", "chapterNumber": "1",
+        "scanlator": " 连载 ", "sourceOrder": 3,
+    })
+    assert ch.scanlator == "连载"
+
+
+def test_chapter_from_dict_scanlator_defaults_to_empty():
+    ch = Chapter.from_dict({"id": "7", "chapterNumber": "1"})
+    assert ch.scanlator == ""
+
+
 def test_source_minimal_fields():
     data = {"id": 1, "name": "src"}
     src = Source.from_dict(data)

@@ -3,6 +3,7 @@ import time
 
 from plugin_pkg.suwayomi.chapter_view import (
     UNNAMED_GROUP,
+    build_lines,
     fmt_upload_date,
     group_chapters,
 )
@@ -67,3 +68,44 @@ def test_fmt_upload_date_uses_year_only_when_different():
 
 def test_fmt_upload_date_returns_empty_for_zero():
     assert fmt_upload_date(0) == ""
+
+
+def test_build_lines_prefixes_every_chapter_with_number():
+    lines = build_lines(group_chapters([_ch(1, 1, "第1话", "连载", 1, 0)]))
+    assert lines[0].kind == "line"
+    assert lines[0].text == "#1 第1话"
+
+
+def test_build_lines_omits_group_header_for_single_version():
+    lines = build_lines(group_chapters([_ch(1, 1, "第1话", "连载", 1, 0)]))
+    assert [line.kind for line in lines] == ["line"]
+
+
+def test_build_lines_group_meta_has_count_and_date():
+    chapters = [
+        _ch(1, 1, "第1话", "连载", 1, 1_748_351_876_000),
+        _ch(2, 2, "第2话", "连载", 2, 1_748_351_876_000),
+        _ch(3, 1, "第1话", "单行本", 3, 1_600_000_000_000),
+    ]
+    lines = build_lines(group_chapters(chapters))
+    group = next(line for line in lines if line.kind == "group")
+    assert group.text == "连载"
+    assert group.meta.endswith("2 话 · 更新 " + fmt_upload_date(1_748_351_876_000))
+
+
+def test_build_lines_adds_id_only_for_identical_rows_in_same_group():
+    chapters = [
+        _ch(10, 5, "第5话", "连载", 1, 0),
+        _ch(11, 5, "第5话", "连载", 2, 0),
+    ]
+    lines = build_lines(group_chapters(chapters))
+    assert [line.meta for line in lines] == ["(ID:10)", "(ID:11)"]
+
+
+def test_build_lines_does_not_add_id_across_groups():
+    chapters = [
+        _ch(10, 5, "第5话", "连载", 1, 0),
+        _ch(11, 5, "第5话", "其它汉化版", 2, 0),
+    ]
+    lines = [line for line in build_lines(group_chapters(chapters)) if line.kind == "line"]
+    assert all(line.meta == "" for line in lines)

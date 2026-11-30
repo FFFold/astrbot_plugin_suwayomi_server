@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 
 from .models import Chapter
-from .service import sanitize_for_message
+from .service import fmt_chapter_num, sanitize_for_message
 
 UNNAMED_GROUP = "未标注"
 
@@ -23,6 +23,17 @@ class ChapterGroup:
     name: str
     chapters: list[Chapter]
     latest_upload: int = 0
+
+
+@dataclass
+class ChapterLine:
+    """One row of the chapter list: a version band, a ghost band or a chapter."""
+
+    kind: str  # "group" | "ghost" | "line"
+    text: str
+    meta: str = ""
+    chapter_id: int = 0
+    group: str = ""
 
 
 def group_chapters(chapters: list[Chapter]) -> list[ChapterGroup]:
@@ -80,3 +91,42 @@ def fmt_upload_date(ts: int) -> str:
     if local.tm_year == time.localtime().tm_year:
         return time.strftime("%m-%d", local)
     return time.strftime("%Y-%m-%d", local)
+
+
+def build_lines(groups: list[ChapterGroup]) -> list[ChapterLine]:
+    """Flatten groups into display lines.
+
+    A single version needs no band (the header already names the manga). A
+    version band carries its chapter count and last-update date. Chapter rows
+    always keep ``#N``; ``(ID:x)`` is added only when the exact same row text
+    appears twice inside one version, since that is the only case where the
+    name cannot tell two rows apart.
+    """
+    show_bands = len(groups) > 1
+    lines: list[ChapterLine] = []
+
+    for group in groups:
+        if show_bands:
+            meta = f"{len(group.chapters)} 话"
+            date = fmt_upload_date(group.latest_upload)
+            if date:
+                meta += f" · 更新 {date}"
+            lines.append(ChapterLine(kind="group", text=group.name, meta=meta, group=group.name))
+
+        for chapter in group.chapters:
+            number = fmt_chapter_num(chapter.chapter_number)
+            name = sanitize_for_message(chapter.name, limit=80)
+            text = f"#{number} {name}".strip() if name else f"#{number}"
+            lines.append(
+                ChapterLine(kind="line", text=text, chapter_id=chapter.id, group=group.name)
+            )
+
+    counts: dict[tuple[str, str], int] = {}
+    for line in lines:
+        if line.kind == "line":
+            key = (line.group, line.text)
+            counts[key] = counts.get(key, 0) + 1
+    for line in lines:
+        if line.kind == "line" and counts[(line.group, line.text)] > 1:
+            line.meta = f"(ID:{line.chapter_id})"
+    return lines

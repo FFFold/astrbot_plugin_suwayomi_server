@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-30
+
 ### Changed
 
 - **章节列表按版本分组并自动分页** — `/漫画 章节` 现在按 `scanlator`（连载 / 单行本 / 其它汉化版等）分组，最近更新的版本排在最前；每个版本带 `N 话 · 更新 日期` 组头，组内保持源站顺序。条目始终显示 `#N`，`(ID:x)` 只在同一版本内出现完全相同的行时追加

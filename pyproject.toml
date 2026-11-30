@@ -1,0 +1,23 @@
+# uv 开发环境项目文件。插件版本见 metadata.yaml。
+# dependencies 与 requirements.txt 保持一致（后者是 AstrBot 安装插件的来源）。
+
+[project]
+name = "astrbot-plugin-suwayomi-dev"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+  "aiohttp>=3.9.0",
+  "img2pdf>=0.5.0",
+  "opencc-python-reimplemented>=0.1.7",
+  "pillow>=10.0.0",
+  "pydantic>=2.12.5,<3",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=1",
+]
+
+[tool.uv]
+package = false

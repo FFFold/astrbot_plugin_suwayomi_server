@@ -27,9 +27,8 @@
 git clone https://github.com/FFFold/astrbot_plugin_suwayomi_server.git
 cd astrbot_plugin_suwayomi_server
 
-# 创建虚拟环境并安装运行时 + 开发依赖（pyproject.toml 不入库，勿用 uv sync）
-uv venv
-uv pip install -r requirements.txt pytest pytest-asyncio
+# 安装运行时 + 开发依赖（uv 会创建 .venv）
+uv sync
 ```
 
 ### 运行测试
@@ -60,6 +59,7 @@ astrbot_plugin_suwayomi_server/
 ├── metadata.yaml              # AstrBot 插件元数据（名称、版本、平台）
 ├── _conf_schema.json          # AstrBot 配置 schema（WebUI 自动生成表单）
 ├── requirements.txt           # Python 运行时依赖
+├── pyproject.toml             # uv 开发项目文件（依赖 + dev 组）
 ├── suwayomi/
 │   ├── __init__.py            # PLUGIN_NAME 常量
 │   ├── client.py              # Suwayomi GraphQL 异步 HTTP 客户端
@@ -290,7 +290,7 @@ SUWAYOMI_URL=http://localhost:4567 uv run pytest tests/test_live_api.py -v -s
 
 ### Q: 版本号在哪里更新？
 
-版本号只在 `metadata.yaml`（`pyproject.toml` 不入库），发布时需要同步更新：
+版本号只在 `metadata.yaml`，发布时需要同步更新：
 1. 更新 `metadata.yaml` 中的 `version`
 2. 更新 `README.md` 中的版本 badge
 3. 更新 `CHANGELOG.md`

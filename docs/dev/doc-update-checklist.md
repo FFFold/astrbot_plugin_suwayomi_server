@@ -7,7 +7,6 @@
 | 文件 | 更新内容 |
 |------|---------|
 | `metadata.yaml` | `version` 字段 |
-| `pyproject.toml` | `version` 字段（注意该文件无需提交到Git，已被gitignore） |
 | `README.md` | 版本 badge URL 和 alt 文本中的版本号 |
 | `CHANGELOG.md` | 在顶部新增版本条目 |
 | `CONTRIBUTING.md` | 版本发布说明（如流程有变） |
@@ -84,7 +83,7 @@
 | 文件 | 何时需要改 |
 |------|-----------|
 | `metadata.yaml` | 版本发布、描述变更 |
-| `pyproject.toml` | 版本发布 |
+| `pyproject.toml` | 运行时依赖变更（与 `requirements.txt` 同步） |
 | `README.md` | 版本发布、新命令、新配置、新功能、描述变更 |
 | `CHANGELOG.md` | 版本发布 |
 | `main.py` | 新命令、配置读取、用户文本变更、WebUI API 注册 |

@@ -10,6 +10,7 @@ astrbot_suwayomi_server/
 ├── metadata.yaml              # AstrBot 插件元数据
 ├── _conf_schema.json          # AstrBot 配置 schema（WebUI 自动生成配置表单）
 ├── requirements.txt           # Python 运行时依赖
+├── pyproject.toml             # uv 开发项目文件（依赖 + dev 组）
 ├── suwayomi/
 │   ├── __init__.py            # PLUGIN_NAME 常量
 │   ├── client.py              # Suwayomi GraphQL 异步 HTTP 客户端
@@ -494,10 +495,8 @@ updater.check_updates() 检测到新章节 → 遍历订阅者：
 ```bash
 cd AstrBot/data/plugins/astrbot_suwayomi_server
 
-# pyproject.toml 不入库（见 .gitignore），不要用 uv sync；
-# 手动创建虚拟环境并安装运行时 + 开发依赖
-uv venv
-uv pip install -r requirements.txt pytest pytest-asyncio
+# 安装运行时 + 开发依赖（uv 会创建 .venv）
+uv sync
 ```
 
 ### 运行测试

@@ -17,6 +17,9 @@
 ## Commands
 
 ```bash
+# Dev env (repo-local .venv)
+uv sync
+
 # Unit tests (no network needed)
 uv run pytest tests/test_pack.py tests/test_models.py tests/test_client.py tests/test_downloader.py tests/test_list_chapters.py tests/test_chapter_view.py tests/test_cards.py tests/test_card_commands.py tests/test_subscription.py tests/test_web_api.py tests/test_batch_subscribe.py tests/test_push.py tests/test_service.py tests/test_resolve_manga.py tests/test_search_index_lookup.py tests/test_unsubscribe.py tests/test_subscribe_command.py tests/test_command_wiring.py tests/test_updater.py tests/test_ai_service.py tests/test_ai_tools.py tests/test_help.py tests/test_live_skip.py tests/test_t2i.py tests/test_config.py tests/test_config_reset.py tests/test_ranking.py tests/test_bangumi.py tests/test_search_ranking.py -v
 
@@ -169,7 +172,7 @@ main.py (SuwayomiPlugin — thin dispatch layer)
 - `metadata.yaml`: AstrBot plugin metadata (name, version, platforms)
 - `_conf_schema.json`: AstrBot WebUI config form schema
 - `requirements.txt`: Runtime deps (currently `aiohttp>=3.9.0`, `img2pdf>=0.5.0`, `opencc-python-reimplemented>=0.1.7`, `pillow>=10.0.0`, and `pydantic>=2.12.5,<3`)
-- `pyproject.toml`: Dev deps (pytest, pytest-asyncio), gitignored（不入库——环境搭建用 `uv venv` + `uv pip install -r requirements.txt pytest pytest-asyncio`，勿用 `uv sync`）
+- `pyproject.toml`: uv 开发项目文件（依赖与 `requirements.txt` 一致 + `dev` 组 pytest/pytest-asyncio，`package = false`）。改运行时依赖时两处同步
 - Tests in `tests/` - unit tests are synchronous or use `@pytest.mark.asyncio`; `test_ai_service.py` covers structured Agent search, chapter selection, and subscription management, while `test_ai_tools.py` guards `call()` dispatch across initial load and config re-sync for all six tools; `test_help.py` guards help/工具描述里的章节选择写法；`test_downloader.py` covers image/cover download helpers; `test_chapter_view.py` covers scanlator grouping, line building, version-aware pagination and text chunking; `test_list_chapters.py` covers `/漫画 章节` grouping, card cap/text fallback and cover/error paths; `test_config.py` covers grouped config read/write, legacy flat migration and schema/definition consistency; `test_resolve_manga.py` covers the `ID:` / bare-index / name reference grammar and its three teaching errors, `test_search_index_lookup.py` guards the session-scoped cache lookup, `test_unsubscribe.py` guards `取消订阅`'s `ID:`-only reference and membership check, `test_subscribe_command.py` covers `订阅`'s index/`ID:` forms, `test_command_wiring.py` pins that 阅读/下载 forward `index_lookup`
 - `test_live_api.py`: Integration tests for Suwayomi client, auto-skipped when server unreachable. Covers sources/search/chapters/pages, AI search & chapter selection（相关度降序）, 截断标题刷新（`fetchManga` 持久化 + `refresh_truncated_titles`）, Bangumi 别名解析与探针源站命中, 文件打包页数上限, 封面下载, plus the real command main path (`test_download_and_pack_chapter`: fetch pages → download images → pack zip/pdf/cbz; `test_search_command_ranking_and_cache_live`: 搜索命令排序与编号缓存; `test_live_index_reference_resolves_to_searched_manga`: 编号引用 → `resolve_manga` → `ID:` 同一部; `test_check_updates_detects_new_chapters_live`: real scan → notify → watermark → last-check timestamp). Manga sources rate-limit consecutive fetches, so search tests retry and skip when throttled (`_search_zh_for_agent` / `_search_zh_candidates`)
 - `test_live_web_api.py`: Integration tests for WebUI API handlers, auto-skipped when server unreachable

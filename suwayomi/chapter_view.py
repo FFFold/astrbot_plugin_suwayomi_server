@@ -75,6 +75,11 @@ def group_chapters(chapters: list[Chapter]) -> list[ChapterGroup]:
     return groups
 
 
+# Upper bound for a plausible upload timestamp: 9999-12-31. Anything above it
+# is corrupt data, not a date worth rendering (Linux can format year 31,690,708).
+_MAX_UPLOAD_MS = 253_402_300_799_999
+
+
 def _upload_ms(ts: int) -> int:
     """Normalize a Suwayomi upload timestamp to epoch milliseconds (0 = unknown)."""
     try:
@@ -82,9 +87,10 @@ def _upload_ms(ts: int) -> int:
     except (TypeError, ValueError):
         return 0
     if value >= 10**11:
-        return value
+        return value if value <= _MAX_UPLOAD_MS else 0
     if value >= 10**9:
-        return value * 1000
+        ms = value * 1000
+        return ms if ms <= _MAX_UPLOAD_MS else 0
     return 0
 
 

@@ -450,3 +450,22 @@ async def test_list_chapters_card_failure_falls_back_from_failed_page(monkeypatc
 
     assert len(results) == 1
     assert event.send.await_count >= 1
+
+
+@pytest.mark.asyncio
+async def test_list_chapters_does_not_advertise_suwayomi_downloads(monkeypatch):
+    manga = _make_manga()
+    chapters = [Chapter(id=1, url="", name="第1话", chapter_number=1,
+                        scanlator="连载", source_order=1, is_downloaded=True)]
+    plugin = _make_plugin(config={"result_cards_enabled": True})
+    event = _make_event()
+    monkeypatch.setattr("plugin_pkg.main.resolve_manga", AsyncMock(return_value=(manga, None)))
+    monkeypatch.setattr("plugin_pkg.main.get_or_fetch_chapters", AsyncMock(return_value=chapters))
+    monkeypatch.setattr("plugin_pkg.main.embed_covers",
+                        AsyncMock(side_effect=lambda c, items, **kw: [dict(i, cover_data_url="x") for i in items]))
+    plugin._render_card_result = AsyncMock(return_value="/tmp/card.jpg")
+
+    _ = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
+
+    card = plugin._render_card_result.call_args[0][0]
+    assert "本地" not in card["meta"]

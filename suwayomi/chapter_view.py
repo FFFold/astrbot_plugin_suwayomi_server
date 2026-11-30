@@ -44,17 +44,21 @@ def group_chapters(chapters: list[Chapter]) -> list[ChapterGroup]:
     """
     buckets: dict[str, list[Chapter]] = {}
     for chapter in chapters:
-        name = sanitize_for_message(chapter.scanlator, limit=20) or UNNAMED_GROUP
-        buckets.setdefault(name, []).append(chapter)
+        # Bucket on the sanitized full name so two versions sharing a prefix
+        # are never merged; only the displayed band is shortened.
+        key = sanitize_for_message(chapter.scanlator, limit=200)
+        buckets.setdefault(key, []).append(chapter)
 
     groups: list[ChapterGroup] = []
-    for name, items in buckets.items():
+    for key, items in buckets.items():
         items.sort(key=lambda chapter: chapter.source_order)
         groups.append(
             ChapterGroup(
-                name=name,
+                name=sanitize_for_message(key, limit=20) or UNNAMED_GROUP,
                 chapters=items,
-                latest_upload=max((chapter.upload_date for chapter in items), default=0),
+                latest_upload=max(
+                    (_upload_ms(chapter.upload_date) for chapter in items), default=0
+                ),
             )
         )
 
@@ -70,27 +74,36 @@ def group_chapters(chapters: list[Chapter]) -> list[ChapterGroup]:
     return groups
 
 
+def _upload_ms(ts: int) -> int:
+    """Normalize a Suwayomi upload timestamp to epoch milliseconds (0 = unknown)."""
+    try:
+        value = int(ts or 0)
+    except (TypeError, ValueError):
+        return 0
+    if value >= 10**11:
+        return value
+    if value >= 10**9:
+        return value * 1000
+    return 0
+
+
 def fmt_upload_date(ts: int) -> str:
     """Format a Suwayomi upload timestamp as MM-DD, or YYYY-MM-DD across years.
 
     Suwayomi returns epoch milliseconds, but fixtures and older rows may carry
-    seconds. Anything unparseable or before 2001 returns "" so callers omit the
-    date segment instead of printing 1970.
+    seconds. Anything unparseable or out of range returns "" so callers omit the
+    date segment instead of printing 1970 or crashing the whole list.
     """
+    ms = _upload_ms(ts)
+    if not ms:
+        return ""
     try:
-        ts = int(ts or 0)
-    except (TypeError, ValueError):
+        local = time.localtime(ms / 1000)
+        if local.tm_year == time.localtime().tm_year:
+            return time.strftime("%m-%d", local)
+        return time.strftime("%Y-%m-%d", local)
+    except (OSError, OverflowError, ValueError):
         return ""
-    if ts >= 10**11:
-        seconds = ts / 1000
-    elif ts >= 10**9:
-        seconds = float(ts)
-    else:
-        return ""
-    local = time.localtime(seconds)
-    if local.tm_year == time.localtime().tm_year:
-        return time.strftime("%m-%d", local)
-    return time.strftime("%Y-%m-%d", local)
 
 
 def build_lines(groups: list[ChapterGroup]) -> list[ChapterLine]:
@@ -157,6 +170,10 @@ def _split_block(block: list[ChapterLine]) -> list[list[ChapterLine]]:
     rows_weight = _weight_of(rows)
     pages_needed = 1
     while rows_weight + pages_needed * head_weight > pages_needed * CHAPTER_PAGE_WEIGHT:
+        pages_needed += 1
+    # Balanced chunks leave the remainder on the last page; widen the page
+    # count until even that worst-case remainder (plus its band) fits.
+    while rows_weight / pages_needed + head_weight * pages_needed > CHAPTER_PAGE_WEIGHT:
         pages_needed += 1
 
     target = (rows_weight + pages_needed * head_weight) / pages_needed

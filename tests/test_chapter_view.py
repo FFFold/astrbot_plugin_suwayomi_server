@@ -117,6 +117,61 @@ def test_build_lines_does_not_add_id_across_groups():
     assert all(line.meta == "" for line in lines)
 
 
+def test_build_lines_ignores_suwayomi_download_flag():
+    downloaded = Chapter(id=1, url="", name="第1话", chapter_number=1,
+                         scanlator="连载", source_order=1, is_downloaded=True)
+    fresh = _ch(2, 2, "第2话", "连载", 2, 0)
+    lines = build_lines(group_chapters([downloaded, fresh]))
+    assert [line.text for line in lines] == ["#1 第1话", "#2 第2话"]
+
+
+def test_group_chapters_keeps_long_scanlator_names_separate():
+    base = "一二三四五六七八九十一二三四五六七八九十一二三四五"
+    chapters = [
+        _ch(1, 1, "第1话", base + "甲", 1, 0),
+        _ch(2, 1, "第1话", base + "乙", 2, 0),
+    ]
+    groups = group_chapters(chapters)
+    assert len(groups) == 2
+
+
+def test_group_chapters_normalizes_mixed_timestamp_units():
+    chapters = [
+        _ch(1, 1, "第1话", "秒版本", 1, 1_700_000_000),
+        _ch(2, 1, "第1话", "毫秒版本", 2, 1_690_000_000_000),
+    ]
+    groups = group_chapters(chapters)
+    assert [g.name for g in groups] == ["秒版本", "毫秒版本"]
+
+
+def test_fmt_upload_date_survives_far_future_timestamp():
+    assert fmt_upload_date(10**18) == ""
+
+
+def test_paginate_id_heavy_group_stays_within_budget():
+    lines = [ChapterLine(kind="group", text="连载", meta="", group="连载")] + [
+        ChapterLine(kind="line", text=f"#{i}", meta="(ID:%d)" % i, chapter_id=i,
+                    group="连载")
+        for i in range(1, 601)
+    ]
+    pages = paginate(lines)
+    assert len(pages) > 1
+    assert all(
+        sum(line_weight(line) for line in page) <= CHAPTER_PAGE_WEIGHT + 1e-9
+        for page in pages
+    )
+
+
+def test_manga_106_shape_fits_one_page():
+    lines = (
+        _lines("连载", 95)
+        + _lines("单行本", 10, 96)
+        + _lines("其它汉化版", 12, 106)
+        + _lines("番外篇", 1, 118)
+    )
+    assert len(paginate(lines)) == 1
+
+
 def _lines(group, n, start=1):
     return (
         [ChapterLine(kind="group", text=group, meta="", group=group)]

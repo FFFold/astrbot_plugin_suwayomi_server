@@ -240,6 +240,22 @@ def test_build_chapter_card_ghost_on_column_continuation():
     assert data["chunks"][1][0]["ghost"] is True
 
 
+def test_split_page_columns_never_ends_column_with_real_band():
+    from plugin_pkg.suwayomi.cards import _split_page_columns
+
+    page = []
+    for name, size, start in (("A", 36, 1), ("B", 15, 37), ("C", 13, 52), ("D", 46, 65)):
+        page.append(ChapterLine("group", name, "N 话", group=name))
+        page.extend(
+            ChapterLine("line", f"#{i} 第{i}话", "", i, name)
+            for i in range(start, start + size)
+        )
+    cols = _split_page_columns(page)
+    for col in cols[:-1]:
+        assert col
+        assert not (col[-1]["group"] and not col[-1]["ghost"])
+
+
 class FakeClient:
     def __init__(self):
         self.server_url = "http://localhost:4567"

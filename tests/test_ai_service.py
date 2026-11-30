@@ -29,6 +29,12 @@ def test_chapter_to_agent_dict_includes_scanlator():
     assert chapter_to_agent_dict(chapter)["scanlator"] == "其它汉化版"
 
 
+def test_chapter_to_agent_dict_omits_suwayomi_download_flag():
+    chapter = Chapter(id=1, url="", name="第1话", chapter_number=1,
+                      is_downloaded=True)
+    assert "is_downloaded" not in chapter_to_agent_dict(chapter)
+
+
 def _source(source_id: str, name: str, lang: str = "zh") -> Source:
     return Source(id=source_id, name=name, lang=lang, display_name=name)
 

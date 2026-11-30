@@ -1607,7 +1607,7 @@ class SuwayomiPlugin(Star):
 
     @manga_group.command("章节")
     async def list_chapters(self, event: AstrMessageEvent, manga_name_or_id: str):
-        """查看漫画章节列表。用法: /漫画 章节 <漫画名或编号> [--刷新]"""
+        """查看漫画章节列表（按连载/单行本/汉化版分组，多页自动连续发送）。用法: /漫画 章节 <漫画名或编号> [--刷新]"""
         try:
             tokens = event.message_str.strip().split()
             try:
@@ -1695,14 +1695,11 @@ class SuwayomiPlugin(Star):
             total_pages = len(pages)
             chapter_count = len(chapters)
 
-            dl_count = sum(1 for ch in chapters if ch.is_downloaded)
             latest_chapter = max(chapters, key=lambda ch: ch.source_order)
             latest_label = sanitize_for_message(
                 fmt_chapter_display(latest_chapter), limit=40
             )
             meta_parts = [src_name or "未知源", f"共 {chapter_count} 话"]
-            if dl_count:
-                meta_parts.append(f"本地 {dl_count}")
             card_base = {
                 "title": manga.title,
                 "thumbnail_url": manga.thumbnail_url,

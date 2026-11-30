@@ -362,7 +362,13 @@ def _split_page_columns(page: list[ChapterLine], n: int = 3) -> list[list[dict]]
         w = line_weight(line)
         # 达到或超过目标才切列（而不是"预测下一行会超就切"）：
         # 单行权重大时后者会产出单行孤列，让尾列堆积。
-        if cur and weight >= target and len(cols) < n - 1:
+        # 版本头后必须至少跟一行，否则组头会被孤立在列尾。
+        if (
+            cur
+            and weight >= target
+            and len(cols) < n - 1
+            and cur[-1].kind != "group"
+        ):
             cols.append(cur)
             cur, weight = [], 0.0
         cur.append(line)

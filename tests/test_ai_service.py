@@ -35,6 +35,14 @@ def test_chapter_to_agent_dict_omits_suwayomi_download_flag():
     assert "is_downloaded" not in chapter_to_agent_dict(chapter)
 
 
+def test_chapter_to_agent_dict_sanitizes_scanlator():
+    chapter = Chapter(id=1, url="", name="第1话", chapter_number=1,
+                      scanlator="连\n载\x1b" + "甲" * 30)
+    value = chapter_to_agent_dict(chapter)["scanlator"]
+    assert "\n" not in value and "\x1b" not in value
+    assert len(value) <= 20
+
+
 def _source(source_id: str, name: str, lang: str = "zh") -> Source:
     return Source(id=source_id, name=name, lang=lang, display_name=name)
 

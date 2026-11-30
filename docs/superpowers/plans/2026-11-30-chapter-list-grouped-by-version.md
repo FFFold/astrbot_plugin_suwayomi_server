@@ -648,7 +648,7 @@ Expected: FAIL（无 `▼`、卡片数/发送次数不符）
   `fmt_chapter_label`、`fmt_chapter_num`；从 `chapter_view` 导入
   `MAX_CARD_PAGES`、`build_lines`、`chunk_page`、`fmt_text_line`、`group_chapters`、`paginate`。
 - 表头数据：`meta = f"{src_name or '未知源'} · 共 {len(chapters)} 话"`，
-  有已下载时追加 ` · 本地 {dl_count}`；标签 `最近更新 {fmt_chapter_display(max(chapters, key=lambda c: c.source_order))}`；
+  标签 `最近更新 {fmt_chapter_display(max(chapters, key=lambda c: c.source_order))}`；
   简介沿用 `manga.description`。
 - 卡片路径：对 `pages[:MAX_CARD_PAGES]` 逐页 `build_chapter_card(card_base, page, i, total)`
   并渲染发送；某页渲染失败时，从该页起改用文本页；剩余页也走文本。

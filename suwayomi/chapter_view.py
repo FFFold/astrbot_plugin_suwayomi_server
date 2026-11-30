@@ -5,6 +5,7 @@ T2I card renderer so both show the same versions, order and page splits.
 """
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 
@@ -168,31 +169,24 @@ def _split_block(block: list[ChapterLine]) -> list[list[ChapterLine]]:
 
     head_weight = line_weight(head)
     rows_weight = _weight_of(rows)
-    pages_needed = 1
-    while rows_weight + pages_needed * head_weight > pages_needed * CHAPTER_PAGE_WEIGHT:
-        pages_needed += 1
-    # Balanced chunks leave the remainder on the last page; widen the page
-    # count until even that worst-case remainder (plus its band) fits.
-    while rows_weight / pages_needed + head_weight * pages_needed > CHAPTER_PAGE_WEIGHT:
-        pages_needed += 1
-
-    target = (rows_weight + pages_needed * head_weight) / pages_needed
-    available = max(target - head_weight, 1.0)
+    # One max-weight row of slack keeps the balanced target safely inside the
+    # budget: chunk <= target + 1.7 <= budget - band. This is a closed-form
+    # page count, so it cannot loop forever however large the version is.
+    capacity = max(CHAPTER_PAGE_WEIGHT - head_weight - 1.7, 1.0)
+    pages_needed = max(1, math.ceil(rows_weight / capacity))
+    target = rows_weight / pages_needed
 
     chunks: list[list[ChapterLine]] = []
     current: list[ChapterLine] = []
     weight = 0.0
     for row in rows:
-        row_weight = line_weight(row)
-        if current and weight + row_weight > available and len(chunks) < pages_needed - 1:
+        if current and len(chunks) < pages_needed - 1 and weight >= target:
             chunks.append(current)
             current, weight = [], 0.0
         current.append(row)
-        weight += row_weight
+        weight += line_weight(row)
     if current:
         chunks.append(current)
-    while len(chunks) < pages_needed:
-        chunks.append([])
 
     pages = []
     for index, chunk in enumerate(chunks):

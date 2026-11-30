@@ -172,6 +172,26 @@ def test_manga_106_shape_fits_one_page():
     assert len(paginate(lines)) == 1
 
 
+def test_paginate_large_group_terminates_within_budget():
+    lines = (
+        [ChapterLine("group", "连载", "", group="连载")]
+        + [
+            ChapterLine("line", f"#{i}", "(ID:%d)" % i, i, "连载")
+            for i in range(2500)
+        ]
+        + [
+            ChapterLine("group", "单行本", "", group="单行本"),
+            ChapterLine("line", "#1", "", 1, "单行本"),
+        ]
+    )
+    pages = paginate(lines)
+    assert len(pages) >= 34
+    assert all(
+        sum(line_weight(line) for line in page) <= CHAPTER_PAGE_WEIGHT + 1e-9
+        for page in pages
+    )
+
+
 def _lines(group, n, start=1):
     return (
         [ChapterLine(kind="group", text=group, meta="", group=group)]

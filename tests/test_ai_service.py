@@ -11,6 +11,7 @@ import suwayomi.ai_service as ai_service
 
 from suwayomi.ai_service import (
     AiInteractionState,
+    chapter_to_agent_dict,
     get_chapters_for_agent,
     get_subscriptions_for_agent,
     is_successful_conversation_reset,
@@ -20,6 +21,12 @@ from suwayomi.ai_service import (
     unsubscribe_manga_for_agent,
 )
 from suwayomi.models import Chapter, Manga, SearchResult, Source
+
+
+def test_chapter_to_agent_dict_includes_scanlator():
+    chapter = Chapter(id=1, url="", name="第1话", chapter_number=1,
+                      scanlator="其它汉化版")
+    assert chapter_to_agent_dict(chapter)["scanlator"] == "其它汉化版"
 
 
 def _source(source_id: str, name: str, lang: str = "zh") -> Source:

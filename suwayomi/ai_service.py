@@ -133,6 +133,7 @@ def chapter_to_agent_dict(chapter: Chapter) -> dict:
         "chapter_id": chapter.id,
         "chapter_number": chapter.chapter_number,
         "name": fmt_chapter_display(chapter),
+        "scanlator": chapter.scanlator,
         "upload_date": chapter.upload_date,
         "page_count": chapter.page_count,
         "source_order": chapter.source_order,

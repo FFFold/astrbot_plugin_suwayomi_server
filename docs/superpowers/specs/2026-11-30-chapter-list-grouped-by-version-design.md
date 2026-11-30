@@ -85,7 +85,7 @@
 纯数据、无网络，文本与卡片共用：
 
 ```python
-CHAPTER_PAGE_WEIGHT = 130     # 每页权重预算（等于一张卡片的容量）
+CHAPTER_PAGE_WEIGHT = 130     # 分页预算（列首续标题渲染时另计，至多 +2）
 MAX_CARD_PAGES = 4            # 超过后改发文本页
 CARD_COLUMNS = 3              # 章节卡片列数（现有值）
 

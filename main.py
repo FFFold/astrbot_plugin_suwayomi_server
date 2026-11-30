@@ -1727,10 +1727,25 @@ class SuwayomiPlugin(Star):
                         image = Comp.Image.fromFileSystem(path)
                         if index == 1:
                             yield event.chain_result([image])
+                            delivered = True
+                            cards_sent = index
                         else:
-                            await event.send(event.chain_result([image]))
-                        delivered = True
-                        cards_sent = index
+                            try:
+                                await event.send(event.chain_result([image]))
+                            except Exception as exc:
+                                # The platform may have accepted the image before
+                                # the ack failed; resending it as text would show
+                                # the same page twice. Treat it as delivered and
+                                # continue with later pages only.
+                                logger.warning(
+                                    f"[{PLUGIN_NAME}] 章节卡片第 {index} 页发送异常，"
+                                    f"按已投递处理以避免重复: {exc}"
+                                )
+                                delivered = True
+                                cards_sent = index
+                                break
+                            delivered = True
+                            cards_sent = index
                     if cards_sent >= total_pages:
                         if cover_tmp is not None:
                             schedule_cleanup(cover_tmp, delay=60)
@@ -1742,14 +1757,19 @@ class SuwayomiPlugin(Star):
             payloads: list[str] = []
             for offset, page in enumerate(pages[text_start - 1:]):
                 page_no = text_start + offset
-                page_chunks = chunk_page(page)
+                base_header = (
+                    f"📖「{safe_title}」{src_tag} 章节列表"
+                    f"（共 {chapter_count} 话）"
+                )
+                if total_pages > 1:
+                    base_header += f" · 第 {page_no}/{total_pages} 页"
+                # Reserve the header, the continuation suffix and a possible
+                # ghost version band so the finished message stays <= 1500.
+                page_chunks = chunk_page(
+                    page, limit=max(1500 - len(base_header) - 64, 200)
+                )
                 for chunk_no, chunk in enumerate(page_chunks, 1):
-                    header = (
-                        f"📖「{safe_title}」{src_tag} 章节列表"
-                        f"（共 {chapter_count} 话）"
-                    )
-                    if total_pages > 1:
-                        header += f" · 第 {page_no}/{total_pages} 页"
+                    header = base_header
                     if chunk_no > 1:
                         header += f"（续 {chunk_no}/{len(page_chunks)}）"
                     body = "\n".join(fmt_text_line(line) for line in chunk)

@@ -114,6 +114,7 @@ def test_build_lines_does_not_add_id_across_groups():
         _ch(11, 5, "第5话", "其它汉化版", 2, 0),
     ]
     lines = [line for line in build_lines(group_chapters(chapters)) if line.kind == "line"]
+    assert [line.text for line in lines] == ["#5 第5话", "#5 第5话"]
     assert all(line.meta == "" for line in lines)
 
 
@@ -215,6 +216,9 @@ def test_paginate_splits_oversized_group_evenly_with_continuation():
     assert pages[1][0].text == "连载（续）"
     sizes = [sum(1 for line in page if line.kind == "line") for page in pages]
     assert abs(sizes[0] - sizes[1]) <= 1
+    assert [line.text for page in pages for line in page if line.kind == "line"] == [
+        f"#{i} 第{i}话" for i in range(1, 201)
+    ]
 
 
 def test_paginate_never_ends_page_with_group_header():

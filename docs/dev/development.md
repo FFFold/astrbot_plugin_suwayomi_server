@@ -177,7 +177,7 @@ bgm.tv 模糊搜索解析官方译名/别名（top-5 条目 + 日文字形变体
 - 纯数据（无网络、无渲染），文本列表与 T2I 卡片共用同一套分组与分页结果
 - `group_chapters(chapters)` — 按清洗后的完整 `scanlator` 分桶（空值归「未标注」，显示名截到 20 字）；时间戳统一归一化为毫秒；版本按 `latest_upload` 降序（同值按最大 `source_order`、组名），组内按 `source_order` 升序
 - `build_lines(groups)` — 生成 `ChapterLine(kind, text, meta, chapter_id, group)`：`group` 为版本头（`N 话 · 更新 MM-DD`，跨年 `YYYY-MM-DD`），`line` 为 `#N 名称`；章节行始终带 `#N`，`(ID:x)` 仅在同组内文本完全重复时追加；单版本不产生版本头
-- `paginate(lines)` — 按版本边界装箱（每页权重上限 `CHAPTER_PAGE_WEIGHT=130`）；整组放不下但不超过一页时另起一页，超一页的版本组内均衡切分并在续页重复 `（续）` 版本头；无版本头的单版本列表按权重直接切页
+- `paginate(lines)` — 按版本边界装箱（每页权重预算 `CHAPTER_PAGE_WEIGHT=130`，列首续标题在渲染时另计、至多 +2）；整组放不下但不超过一页时另起一页，超一页的版本组内均衡切分并在续页重复 `（续）` 版本头；无版本头的单版本列表按权重直接切页
 - `chunk_page(page, limit=1500)` / `fmt_text_line(line)` — 文本消息切分（续消息重复版本头、消息不以版本头结尾）与单行格式化
 - `fmt_upload_date(ts)` — 兼容毫秒/秒时间戳，0/非法值返回空串；本地时区，同年 `%m-%d`、跨年 `%Y-%m-%d`
 

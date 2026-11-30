@@ -15,6 +15,7 @@ from .service import fmt_chapter_num, sanitize_for_message
 UNNAMED_GROUP = "未标注"
 
 # One page is one card's worth of rows; 4-card cap matches the old delivery.
+# 列首续标题在渲染阶段另计（每页至多 +2 权重），因此卡片可能略高于该预算。
 CHAPTER_PAGE_WEIGHT = 130
 MAX_CARD_PAGES = 4
 

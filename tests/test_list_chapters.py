@@ -469,3 +469,76 @@ async def test_list_chapters_does_not_advertise_suwayomi_downloads(monkeypatch):
 
     card = plugin._render_card_result.call_args[0][0]
     assert "本地" not in card["meta"]
+
+
+@pytest.mark.asyncio
+async def test_list_chapters_text_messages_stay_within_limit(monkeypatch):
+    manga = _make_manga()
+    chapters = [
+        Chapter(id=i, url="", name=f"第{i}话 " + "很长的章节名称" * 6,
+                chapter_number=float(i), scanlator="连载", source_order=i)
+        for i in range(1, 201)
+    ]
+    plugin = _make_plugin(config={"chapter_list_show_cover": False})
+    event = _make_event()
+    monkeypatch.setattr("plugin_pkg.main.resolve_manga", AsyncMock(return_value=(manga, None)))
+    monkeypatch.setattr("plugin_pkg.main.get_or_fetch_chapters", AsyncMock(return_value=chapters))
+
+    results = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
+
+    sent = [call.args[0] for call in event.send.call_args_list]
+    texts = [str(item) for item in results] + [str(item) for item in sent]
+    assert texts
+    assert all(len(text) <= 1500 for text in texts)
+
+
+@pytest.mark.asyncio
+async def test_list_chapters_card_send_error_skips_that_page(monkeypatch):
+    manga = _make_manga()
+    chapters = [Chapter(id=i, url="", name=f"第{i}话", chapter_number=float(i),
+                        scanlator="连载", source_order=i) for i in range(1, 401)]
+    plugin = _make_plugin(config={"result_cards_enabled": True})
+    event = _make_event()
+    calls = []
+
+    async def send(chain):
+        calls.append(chain)
+        if len(calls) == 1:
+            raise RuntimeError("ack lost")
+
+    event.send = send
+    monkeypatch.setattr("plugin_pkg.main.resolve_manga", AsyncMock(return_value=(manga, None)))
+    monkeypatch.setattr("plugin_pkg.main.get_or_fetch_chapters", AsyncMock(return_value=chapters))
+    monkeypatch.setattr("plugin_pkg.main.embed_covers",
+                        AsyncMock(side_effect=lambda c, items, **kw: [dict(i, cover_data_url="x") for i in items]))
+    plugin._render_card_result = AsyncMock(return_value="/tmp/card.jpg")
+
+    results = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
+
+    text_payloads = [item for item in calls if isinstance(item, str)]
+    assert any("第 3/4 页" in text for text in text_payloads)
+    assert not any("第 2/4 页" in text for text in text_payloads)
+
+
+@pytest.mark.asyncio
+async def test_list_chapters_card_header_uses_latest_chapter_name(monkeypatch):
+    manga = _make_manga()
+    chapters = [
+        Chapter(id=1, url="", name="第1话", chapter_number=1,
+                scanlator="连载", source_order=1),
+        Chapter(id=2, url="", name="番外8", chapter_number=8,
+                scanlator="连载", source_order=2),
+    ]
+    plugin = _make_plugin(config={"result_cards_enabled": True})
+    event = _make_event()
+    monkeypatch.setattr("plugin_pkg.main.resolve_manga", AsyncMock(return_value=(manga, None)))
+    monkeypatch.setattr("plugin_pkg.main.get_or_fetch_chapters", AsyncMock(return_value=chapters))
+    monkeypatch.setattr("plugin_pkg.main.embed_covers",
+                        AsyncMock(side_effect=lambda c, items, **kw: [dict(i, cover_data_url="x") for i in items]))
+    plugin._render_card_result = AsyncMock(return_value="/tmp/card.jpg")
+
+    _ = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
+
+    card = plugin._render_card_result.call_args[0][0]
+    assert card["meta"] == "未知源 · 共 2 话"
+    assert card["tags"][0]["text"] == "最近更新 番外8"

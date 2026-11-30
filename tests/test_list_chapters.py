@@ -370,3 +370,83 @@ async def test_list_chapters_passes_index_lookup(monkeypatch):
     _ = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
 
     assert mocked.call_args.kwargs["index_lookup"].__self__ is plugin
+
+
+@pytest.mark.asyncio
+async def test_list_chapters_groups_versions_in_text(monkeypatch):
+    manga = _make_manga()
+    chapters = [
+        Chapter(id=1, url="", name="第1话", chapter_number=1, scanlator="其它汉化版",
+                source_order=1, upload_date=1_800_000_000_000),
+        Chapter(id=2, url="", name="第1话", chapter_number=1, scanlator="连载",
+                source_order=2, upload_date=1_700_000_000_000),
+    ]
+    plugin = _make_plugin(config={"chapter_list_show_cover": False})
+    event = _make_event()
+    monkeypatch.setattr("plugin_pkg.main.resolve_manga", AsyncMock(return_value=(manga, None)))
+    monkeypatch.setattr("plugin_pkg.main.get_or_fetch_chapters", AsyncMock(return_value=chapters))
+
+    results = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
+
+    text = results[0]
+    assert "▼ 其它汉化版" in text
+    assert "▼ 连载" in text
+    assert text.index("▼ 其它汉化版") < text.index("▼ 连载")
+
+
+@pytest.mark.asyncio
+async def test_list_chapters_header_keeps_counts_and_latest_name(monkeypatch):
+    manga = _make_manga()
+    chapters = [
+        Chapter(id=1, url="", name="第1话", chapter_number=1, scanlator="连载",
+                source_order=1),
+        Chapter(id=2, url="", name="番外8", chapter_number=8, scanlator="连载",
+                source_order=2),
+    ]
+    plugin = _make_plugin(config={"chapter_list_show_cover": False})
+    event = _make_event()
+    monkeypatch.setattr("plugin_pkg.main.resolve_manga", AsyncMock(return_value=(manga, None)))
+    monkeypatch.setattr("plugin_pkg.main.get_or_fetch_chapters", AsyncMock(return_value=chapters))
+
+    results = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
+
+    assert "章节列表（共 2 话）" in results[0]
+    assert "第 1/1 页" not in results[0]
+
+
+@pytest.mark.asyncio
+async def test_list_chapters_cards_cap_then_text(monkeypatch):
+    manga = _make_manga()
+    chapters = [Chapter(id=i, url="", name=f"第{i}话", chapter_number=float(i),
+                        scanlator="连载", source_order=i) for i in range(1, 800)]
+    plugin = _make_plugin(config={"result_cards_enabled": True, "chapter_list_show_cover": True})
+    event = _make_event()
+    monkeypatch.setattr("plugin_pkg.main.resolve_manga", AsyncMock(return_value=(manga, None)))
+    monkeypatch.setattr("plugin_pkg.main.get_or_fetch_chapters", AsyncMock(return_value=chapters))
+    monkeypatch.setattr("plugin_pkg.main.embed_covers",
+                        AsyncMock(side_effect=lambda c, items, **kw: [dict(i, cover_data_url="x") for i in items]))
+    plugin._render_card_result = AsyncMock(return_value="/tmp/card.jpg")
+
+    _ = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
+
+    assert plugin._render_card_result.await_count == 4
+    assert event.send.await_count >= 4
+
+
+@pytest.mark.asyncio
+async def test_list_chapters_card_failure_falls_back_from_failed_page(monkeypatch):
+    manga = _make_manga()
+    chapters = [Chapter(id=i, url="", name=f"第{i}话", chapter_number=float(i),
+                        scanlator="连载", source_order=i) for i in range(1, 400)]
+    plugin = _make_plugin(config={"result_cards_enabled": True})
+    event = _make_event()
+    monkeypatch.setattr("plugin_pkg.main.resolve_manga", AsyncMock(return_value=(manga, None)))
+    monkeypatch.setattr("plugin_pkg.main.get_or_fetch_chapters", AsyncMock(return_value=chapters))
+    monkeypatch.setattr("plugin_pkg.main.embed_covers",
+                        AsyncMock(side_effect=lambda c, items, **kw: [dict(i, cover_data_url="x") for i in items]))
+    plugin._render_card_result = AsyncMock(side_effect=["/tmp/card1.jpg", None])
+
+    results = [msg async for msg in plugin.list_chapters(event, "测试漫画")]
+
+    assert len(results) == 1
+    assert event.send.await_count >= 1

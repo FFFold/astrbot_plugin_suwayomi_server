@@ -107,7 +107,7 @@ query($id: Int!) {
     chapters {
       nodes {
         id url name chapterNumber uploadDate
-        isDownloaded sourceOrder mangaId pageCount
+        isDownloaded sourceOrder mangaId pageCount scanlator
       }
     }
   }
@@ -208,7 +208,8 @@ mutation($id:Int!){fetchManga(input:{id:$id}){manga{id title url sourceId status
 | `url` | String | 源内 URL |
 | `name` | String | 章节名称 |
 | `chapterNumber` | Float | 章节编号（可能有小数，如 38.2） |
-| `uploadDate` | Long | 上传时间戳 |
+| `scanlator` | String | 版本/汉化组名（如 `连载`、`单行本`、`其它汉化版`；可能为空） |
+| `uploadDate` | Long | 上传时间戳（毫秒；旧数据可能是秒） |
 | `isDownloaded` | Boolean | 已下载 |
 | `mangaId` | Int | 所属漫画 ID |
 | `pageCount` | Int | 页数 |

@@ -15,14 +15,14 @@ from typing import Any, Awaitable, Callable
 from astrbot.api import logger
 
 try:
-    from ..suwayomi.config import flatten_config, set_config_value
+    from ..suwayomi.config import config_str_list, flatten_config, set_config_value
 except ImportError:
     # 真正以包内模块导入（__package__ 含至少两级，如 astrbot_suwayomi_server.web）
     # 时，相对导入失败意味着 suwayomi.config 内部出错，不应掩盖；
     # 测试把 web 当作顶层包导入时层级不足，回退绝对导入。
     if __package__ and __package__.count(".") >= 1:
         raise
-    from suwayomi.config import flatten_config, set_config_value
+    from suwayomi.config import config_str_list, flatten_config, set_config_value
 
 PLUGIN_NAME = "astrbot_plugin_suwayomi_server"
 
@@ -41,6 +41,8 @@ ALLOWED_CONFIG_KEYS = {
     "search_refresh_truncated_titles", "search_alias_expansion",
     "bangumi_mirror", "bangumi_mirror_url",
     "file_delivery_max_pages",
+    "search_source_priority", "search_source_langs",
+    "search_source_blocklist", "search_max_sources",
 }
 
 # Numeric config keys with their minimum allowed values
@@ -57,6 +59,7 @@ NUMERIC_CONFIG_KEYS = {
     "ai_tool_timeout_sec": 10,
     "search_display_limit": 1,
     "file_delivery_max_pages": 1,
+    "search_max_sources": 1,
 }
 
 MAX_NUMERIC_CONFIG_KEYS = {
@@ -66,6 +69,7 @@ MAX_NUMERIC_CONFIG_KEYS = {
     "ai_tool_timeout_sec": 300,
     "search_display_limit": 50,
     "file_delivery_max_pages": 2000,
+    "search_max_sources": 10,
 }
 
 BOOLEAN_CONFIG_KEYS = {
@@ -92,6 +96,12 @@ STRING_CONFIG_KEYS = {
     "password",
     "temp_dir",
     "bangumi_mirror_url",
+}
+
+LIST_CONFIG_KEYS = {
+    "search_source_priority",
+    "search_source_langs",
+    "search_source_blocklist",
 }
 
 
@@ -297,6 +307,8 @@ async def api_config_post(
                 f"[{PLUGIN_NAME}] 配置 {key} 应为字符串，忽略: {value!r}"
             )
             continue
+        if key in LIST_CONFIG_KEYS:
+            value = config_str_list(value)
         set_config_value(config, key, value)
 
     try:

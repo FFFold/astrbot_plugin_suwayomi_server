@@ -68,12 +68,15 @@ from .suwayomi.service import (
     refresh_truncated_titles,
     resolve_chapter,
     resolve_manga,
+    reset_source_selection_warnings,
     sanitize_for_message,
     search_best_match,
-    select_search_sources,
+    searchable_sources_for_config,
+    select_search_sources_for_config,
     split_search_query,
     ttl_cache_lookup,
     ttl_cache_store,
+    visible_sources_for_config,
 )
 from .suwayomi.t2i import make_endpoint_renderer, normalize_endpoint
 from .suwayomi.updater import check_updates as _check_updates
@@ -719,6 +722,7 @@ class SuwayomiPlugin(Star):
         self._card_cache.clear()
         self._card_cooldown_until = 0.0
         self._t2i_endpoint_warned = False
+        reset_source_selection_warnings()
 
     async def _render_card_result(self, tmpldata: dict) -> str | None:
         """Render one card to a local file; return path or None on failure.
@@ -883,19 +887,23 @@ class SuwayomiPlugin(Star):
   /漫画 推送 状态  — 查看推送状态
 
 📋 其他
-  /漫画 源    — 查看已安装的漫画源
+  /漫画 源    — 查看可用的漫画源
   /漫画 帮助  — 显示本帮助"""
         yield event.plain_result(text)
 
     @manga_group.command("源")
     async def list_sources(self, event: AstrMessageEvent):
-        """列出所有已安装的漫画源"""
+        """列出可用的漫画源"""
         try:
             sources = await self.client.get_sources()
             if not sources:
                 yield event.plain_result("未找到已安装的漫画源，请在 Suwayomi WebUI 中安装扩展。")
                 return
-            lines = ["📚 已安装的漫画源:"]
+            sources = visible_sources_for_config(sources, self.config)
+            if not sources:
+                yield event.plain_result("当前没有可用的漫画源。")
+                return
+            lines = ["📚 漫画源:"]
             for i, src in enumerate(sources, 1):
                 lines.append(f"  [{i}] {sanitize_for_message(src.display_name, limit=40)} ({src.lang})")
             yield event.plain_result("\n".join(lines))
@@ -918,9 +926,13 @@ class SuwayomiPlugin(Star):
                 )
                 return
 
-            sources = await self.client.get_sources()
-            if not sources:
+            all_sources = await self.client.get_sources()
+            if not all_sources:
                 yield event.plain_result("未找到已安装的漫画源。")
+                return
+            sources = searchable_sources_for_config(all_sources, self.config)
+            if not sources:
+                yield event.plain_result("当前没有可用的漫画源。")
                 return
 
             search_query = keyword
@@ -934,16 +946,15 @@ class SuwayomiPlugin(Star):
                     search_query = f"{keyword} {source_hint}".strip()
                     yield event.plain_result(
                         f"未找到名为「{source_hint}」的漫画源，已将其作为关键词继续搜索。"
-                        "可用「漫画 源」查看全部源。"
+                        "可用「漫画 源」查看源列表。"
                     )
             if not target_sources:
-                # Same selection as the AI tool path: skip the local source and
-                # prefer distinct extensions before language variants.
-                target_sources = select_search_sources(
-                    sources,
-                    "",
-                    get_config_value(self.config, "default_source_id", 0),
-                    max_sources=5,
+                # Same selection as the AI tool path: skip the local source,
+                # apply deployment preferences (priority/language/blocklist).
+                # Pass the unfiltered list so blocklist refs are resolved once
+                # against the full catalog (no ambiguity drift on re-filter).
+                target_sources = select_search_sources_for_config(
+                    all_sources, self.config
                 )
 
             ranking_on = self._config_bool(
@@ -974,10 +985,18 @@ class SuwayomiPlugin(Star):
                         self.client.search_manga(src.id, search_query), timeout=15
                     )
                     # 来源显示名由源扩展控制，进入消息前过清洗
-                    return sanitize_for_message(src.display_name, limit=40), result
+                    return (
+                        str(src.id),
+                        sanitize_for_message(src.display_name, limit=40),
+                        result,
+                    )
                 except Exception as e:
                     logger.warning(f"[{PLUGIN_NAME}] 搜索源 {src.name} 失败: {e}")
-                    return sanitize_for_message(src.display_name, limit=40), None
+                    return (
+                        str(src.id),
+                        sanitize_for_message(src.display_name, limit=40),
+                        None,
+                    )
 
             # Bangumi 别名解析与源搜索并行执行，互不等待
             resolve_task = (
@@ -1010,7 +1029,7 @@ class SuwayomiPlugin(Star):
                 except Exception:
                     resolution = None
 
-            if responses and all(result is None for _, result in responses):
+            if responses and all(result is None for _, _, result in responses):
                 logger.warning(
                     f"[{PLUGIN_NAME}] 全部 {len(responses)} 个源搜索失败，"
                     "「未找到」可能由网络/限流导致"
@@ -1018,12 +1037,14 @@ class SuwayomiPlugin(Star):
 
             # pool: (manga, 源显示名, Bangumi 溯源条目id|None)；排序开启时
             # 统一按标题相关度混排，编号在排序后分配（同分保持源顺序）
-            pool: list[tuple[Manga, str, int | None]] = [
-                (m, source_name, None)
-                for source_name, result in responses
-                if result
-                for m in result.mangas
-            ]
+            pool: list[tuple[Manga, str, int | None]] = []
+            source_of: dict[int, str] = {}
+            for source_id, source_name, result in responses:
+                if not result:
+                    continue
+                for m in result.mangas:
+                    pool.append((m, source_name, None))
+                    source_of[m.id] = str(source_id)
             logger.debug(
                 f"[{PLUGIN_NAME}] 搜索 {search_query!r}: "
                 f"{len(target_sources)} 个源, {len(pool)} 条结果"
@@ -1078,13 +1099,23 @@ class SuwayomiPlugin(Star):
                             result = await asyncio.wait_for(
                                 self.client.search_manga(src.id, query), timeout=15
                             )
-                            return result, sanitize_for_message(src.display_name, limit=40), sid
+                            return (
+                                result,
+                                sanitize_for_message(src.display_name, limit=40),
+                                sid,
+                                str(src.id),
+                            )
                         except Exception as e:
                             logger.debug(
                                 f"[{PLUGIN_NAME}] Bangumi 探针 {query!r} "
                                 f"在 {src.name} 搜索失败: {e}"
                             )
-                            return None, sanitize_for_message(src.display_name, limit=40), sid
+                            return (
+                                None,
+                                sanitize_for_message(src.display_name, limit=40),
+                                sid,
+                                str(src.id),
+                            )
 
                     probe_responses = await asyncio.gather(
                         *(
@@ -1095,7 +1126,7 @@ class SuwayomiPlugin(Star):
                     )
                     seen_ids = {m.id for m, _, _ in pool}
                     added: list[tuple[Manga, str, int | None]] = []
-                    for result, source_name, sid in probe_responses:
+                    for result, source_name, sid, source_id in probe_responses:
                         if not result:
                             continue
                         for m in result.mangas:
@@ -1103,6 +1134,7 @@ class SuwayomiPlugin(Star):
                                 continue
                             seen_ids.add(m.id)
                             added.append((m, source_name, sid))
+                            source_of[m.id] = str(source_id)
                     if added:
                         if refresh_on:
                             try:
@@ -1157,6 +1189,19 @@ class SuwayomiPlugin(Star):
                             "试试完整标题或用别名重新搜索"
                         )
 
+            # 配置可能在搜索 await 期间被保存：落缓存/展示前按当前屏蔽列表
+            # 重新验证，避免旧结果让用户订阅到已被屏蔽的源。
+            current_ids = {
+                str(source.id)
+                for source in searchable_sources_for_config(
+                    all_sources, self.config
+                )
+            }
+            pool = [
+                item for item in pool
+                if source_of.get(item[0].id) in current_ids
+            ]
+
             if not pool:
                 # 无结果的一次搜索必须让上一批编号失效，否则 阅读/下载 会落到旧结果
                 self._search_cache.pop(event.unified_msg_origin, None)
@@ -1201,8 +1246,12 @@ class SuwayomiPlugin(Star):
                     lines.append(suggestion)
             else:
                 # 关闭排序：保持旧版按源分组的输出格式
-                for source_name, result in responses:
-                    if result and result.mangas:
+                for source_id, source_name, result in responses:
+                    if (
+                        result
+                        and str(source_id) in current_ids
+                        and result.mangas
+                    ):
                         lines.append(f"\n🔍 搜索结果（源: {source_name}）:")
                         for m in result.mangas:
                             status = STATUS_EMOJI.get(m.status, "未知")
@@ -1214,7 +1263,7 @@ class SuwayomiPlugin(Star):
                     "编号也可用于「漫画 阅读 <编号> <章节>」（10 分钟内有效）"
                 )
                 subtitle = (
-                    f"{' · '.join(dict.fromkeys(n for n, r in responses if r))}"
+                    f"{' · '.join(dict.fromkeys(n for sid, n, r in responses if r and str(sid) in current_ids))}"
                     f" · {len(card_rows)} 条"
                 )
 
@@ -1331,7 +1380,14 @@ class SuwayomiPlugin(Star):
                 yield event.plain_result("用法: 漫画 批量订阅 <名称1>, <名称2>, ... [源名]\n名称用逗号分隔，如: 漫画 批量订阅 咒术回战, 鬼灭之刃")
                 return
 
-            sources = await self.client.get_sources()
+            all_sources = await self.client.get_sources()
+            if not all_sources:
+                yield event.plain_result("未找到已安装的漫画源。")
+                return
+            sources = searchable_sources_for_config(all_sources, self.config)
+            if not sources:
+                yield event.plain_result("当前没有可用的漫画源。")
+                return
             src_map = {
                 str(s.id): sanitize_for_message(s.display_name, limit=40)
                 for s in sources

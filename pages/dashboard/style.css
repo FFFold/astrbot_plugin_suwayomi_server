@@ -193,7 +193,7 @@ body {
 }
 
 /* Inputs */
-.input, .config-form input, .config-form select {
+.input, .config-form input, .config-form select, .config-form textarea {
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -281,7 +281,7 @@ body {
   margin-bottom: 4px;
 }
 
-.form-group input, .form-group select {
+.form-group input, .form-group select, .form-group textarea {
   width: 100%;
   max-width: 400px;
 }

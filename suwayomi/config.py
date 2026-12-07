@@ -22,6 +22,8 @@
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 from typing import Any
 
 # 旧键的"无意义值"（= _conf_schema.json 中 invisible 旧键的 default，
@@ -56,6 +58,10 @@ _LEGACY_KEY_DEFAULTS: dict[str, Any] = {
     "search_display_limit": 20,
     "search_refresh_truncated_titles": True,
     "search_alias_expansion": True,
+    "search_source_priority": [],
+    "search_source_langs": [],
+    "search_source_blocklist": [],
+    "search_max_sources": 5,
     "bangumi_mirror": False,
     "bangumi_mirror_url": "",
     "file_delivery_max_pages": 300,
@@ -75,6 +81,8 @@ _BOOL_LEGACY_KEYS = {
 
 def _normalize_legacy_value(key: str, value: Any) -> Any | None:
     """把手改配置文件产生的字符串旧值规范化为目标类型；无法规范化返回 None。"""
+    if isinstance(_LEGACY_KEY_DEFAULTS.get(key), list):
+        return config_str_list(value)
     if key in _INT_LEGACY_KEYS:
         if isinstance(value, bool):
             return None
@@ -110,6 +118,12 @@ CONFIG_GROUPS: dict[str, list[str]] = {
         "ai_max_sources",
         "ai_results_per_source",
         "ai_tool_timeout_sec",
+    ],
+    "search_sources": [
+        "search_source_priority",
+        "search_source_langs",
+        "search_source_blocklist",
+        "search_max_sources",
     ],
     "advanced": [
         "check_interval",
@@ -151,6 +165,37 @@ def config_bool(value: Any, default: bool = False) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "on", "开启"}
     return bool(value)
+
+
+def config_str_list(value: Any, *, max_items: int = 20) -> list[str]:
+    """Read a string-list config value tolerantly.
+
+    Accepts a real list (WebUI) or a comma/newline-separated string (核心表单
+    或手改配置文件). Items are NFKC-normalized, whitespace-collapsed and
+    case-insensitively deduplicated; non-string input yields an empty list.
+    """
+    if isinstance(value, str):
+        raw_items = re.split(r"[\r\n,，]+", value)
+    elif isinstance(value, (list, tuple)):
+        raw_items = [item for item in value if isinstance(item, str)]
+    else:
+        return []
+
+    items: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_items:
+        item = unicodedata.normalize("NFKC", raw)
+        item = re.sub(r"\s+", " ", item).strip()
+        if not item:
+            continue
+        key = item.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(item)
+        if len(items) >= max_items:
+            break
+    return items
 
 
 def set_config_value(config: dict, key: str, value: Any) -> None:

@@ -180,6 +180,41 @@
       }
     }
   },
+  "search_sources": {
+    "description": "搜索选源",
+    "type": "object",
+    "items": {
+      "search_source_priority": {
+        "description": "置顶源（按顺序优先）",
+        "type": "list",
+        "items": { "type": "string" },
+        "default": [],
+        "hint": "填写源的显示名（如 拷贝漫画 (ZH)、再漫画 (ZH)），每行一个；也支持 ID:源ID。置顶项排在语言偏好之前，显式写多个语言变体时不会被扩展去重"
+      },
+      "search_source_langs": {
+        "description": "语言偏好（按顺序优先）",
+        "type": "list",
+        "items": { "type": "string" },
+        "default": [],
+        "hint": "如 zh、zh-Hans、en；zh 会匹配 zh-Hans/zh-Hant。留空时保持旧版按扩展去重的顺序"
+      },
+      "search_source_blocklist": {
+        "description": "屏蔽源（用户侧视为不存在）",
+        "type": "list",
+        "items": { "type": "string" },
+        "default": [],
+        "hint": "填写显示名或 ID:源ID。被屏蔽源不会出现在「漫画 源」、命令搜索、批量订阅和 AI 可选源中；订阅更新/阅读/下载不受影响"
+      },
+      "search_max_sources": {
+        "description": "搜索源数上限",
+        "type": "int",
+        "default": 5,
+        "min": 1,
+        "max": 10,
+        "hint": "仅影响「漫画 搜索」；批量订阅固定 3 个源，AI 工具使用 ai_max_sources"
+      }
+    }
+  },
   "advanced": {
     "description": "高级",
     "type": "object",
@@ -286,5 +321,9 @@
   "bangumi_mirror_url": { "type": "string", "default": "", "invisible": true },
   "search_display_limit": { "type": "int", "default": 20, "invisible": true },
   "file_delivery_max_pages": { "type": "int", "default": 300, "invisible": true },
+  "search_source_priority": { "type": "list", "default": [], "invisible": true },
+  "search_source_langs": { "type": "list", "default": [], "invisible": true },
+  "search_source_blocklist": { "type": "list", "default": [], "invisible": true },
+  "search_max_sources": { "type": "int", "default": 5, "invisible": true },
   "temp_dir": { "type": "string", "default": "", "invisible": true }
 }

@@ -56,7 +56,7 @@ def build_ai_tools(plugin: Any) -> list[FunctionTool]:
         SuwayomiFunctionTool(
             name=AI_TOOL_NAMES[0],
             description=(
-                "在 Suwayomi 已安装的漫画源中搜索漫画。适合用户使用简称、别名、"
+                "在 Suwayomi 的可用漫画源中搜索漫画。适合用户使用简称、别名、"
                 "剧情描述或模糊说法找漫画。返回稳定的 manga_id 和候选元数据；"
                 "用户明确要求搜索全部来源时，只调用一次本工具并设置 search_all_sources=true，"
                 "禁止按来源连续重复调用；"
@@ -77,7 +77,7 @@ def build_ai_tools(plugin: Any) -> list[FunctionTool]:
                     "search_all_sources": {
                         "type": "boolean",
                         "description": (
-                            "仅当用户明确要求搜索全部已安装来源时设为 true。"
+                            "仅当用户明确要求搜索全部可用来源时设为 true。"
                             "插件会在一次 Tool 调用内并行查询所有来源，此时忽略 source_hint；"
                             "不得为每个来源分别重复调用本工具。"
                         ),

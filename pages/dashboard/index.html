@@ -303,6 +303,29 @@
         </fieldset>
 
         <fieldset>
+          <legend>搜索选源</legend>
+          <div class="form-group">
+            <label for="cfg-search_source_priority">置顶源（每行一个，按顺序优先）</label>
+            <textarea id="cfg-search_source_priority" name="search_source_priority"
+              rows="3" placeholder="拷贝漫画&#10;再漫画"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="cfg-search_source_langs">语言偏好（每行一个，如 zh / zh-Hans / en）</label>
+            <textarea id="cfg-search_source_langs" name="search_source_langs"
+              rows="3" placeholder="zh&#10;zh-Hans"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="cfg-search_source_blocklist">屏蔽源（每行一个；用户侧视为不存在）</label>
+            <textarea id="cfg-search_source_blocklist" name="search_source_blocklist"
+              rows="3" placeholder="Rawkuma"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="cfg-search_max_sources">搜索源数上限</label>
+            <input type="number" id="cfg-search_max_sources" name="search_max_sources" min="1" max="10">
+          </div>
+        </fieldset>
+
+        <fieldset>
           <legend>高级</legend>
           <div class="form-group">
             <label for="cfg-check_interval">更新检查间隔（分钟）</label>

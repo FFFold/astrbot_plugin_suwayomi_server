@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Added
+
+- 搜索选源配置组（`search_sources`）：置顶源、语言偏好、不可见硬屏蔽、命令源数上限；显示名或 `ID:` 引用，歧义安全跳过；默认配置与旧版行为一致
+
 ## [0.8.1] - 2026-11-30
 
 ### Changed

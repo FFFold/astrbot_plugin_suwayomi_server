@@ -12,7 +12,7 @@ import opencc
 from astrbot.api import logger
 
 from . import PLUGIN_NAME
-from .config import get_config_value
+from .config import config_str_list, get_config_value
 from .client import MangaNotFoundError, SuwayomiError
 from .models import Chapter, Manga, Source
 from .ranking import looks_truncated, rank_items
@@ -449,24 +449,196 @@ def match_source_hint(sources: list[Source], hint: str) -> Source | None:
     Matches when the hint is a prefix of the source's name or display name,
     or equals its language code. The local source (id "0") is excluded — it
     crashes searches. A hint that does not match any source is treated as part
-    of the manga keyword by the caller.
+    of the manga keyword by the caller. Normalization is shared with the
+    strict config resolver, but the first hit wins (temporary user input).
     """
-    hint = (hint or "").strip().casefold()
-    if not hint:
+    hint_norm = _normalize_source_text(hint)
+    if not hint_norm:
         return None
     for src in sources:
         if str(src.id) == "0":
             continue
-        display_core = src.display_name.split(" (")[0].casefold()
+        name = _normalize_source_text(src.name)
+        display, display_compact = _source_display_forms(src.display_name)
+        core = _source_display_core(display)
+        lang = _normalize_source_text(src.lang)
         if (
-            hint == src.name.casefold()
-            or src.name.casefold().startswith(hint)
-            or hint == display_core
-            or display_core.startswith(hint)
-            or hint == src.lang.casefold()
+            hint_norm in (name, display, display_compact, core, lang)
+            or name.startswith(hint_norm)
+            or display.startswith(hint_norm)
+            or display_compact.startswith(hint_norm)
+            or core.startswith(hint_norm)
         ):
             return src
     return None
+
+
+_source_ref_warnings: set[tuple[str, str]] = set()
+
+
+def reset_source_selection_warnings() -> None:
+    """Forget one-time source-ref warnings (after a config save or in tests)."""
+    _source_ref_warnings.clear()
+
+
+def _normalize_source_text(value: Any) -> str:
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def _source_display_core(display_name: str) -> str:
+    return re.sub(r"\s*\([^)]*\)\s*$", "", display_name or "").strip()
+
+
+def _source_display_forms(display_name: str) -> tuple[str, str]:
+    """Return normalized display name and its no-space-before-paren variant."""
+    display = _normalize_source_text(display_name)
+    return display, re.sub(r"\s+\(", "(", display)
+
+
+def _source_candidates(matches: list[Source]) -> list[str]:
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for source in matches:
+        name = source.display_name or source.name
+        if name in seen:
+            continue
+        seen.add(name)
+        # 源站/扩展提供的显示名是不可信文本：日志里不得带换行伪造条目。
+        candidates.append(sanitize_for_message(name, limit=40))
+        if len(candidates) >= 5:
+            break
+    return candidates
+
+
+def _warn_source_ref(
+    kind: str, ref: str, reason: str, candidates: list[str]
+) -> None:
+    key = (kind, ref)
+    if key in _source_ref_warnings:
+        return
+    _source_ref_warnings.add(key)
+    if reason == "ambiguous":
+        detail = "匹配到多个源（" + "、".join(candidates) + "）"
+    elif reason == "no_match":
+        detail = "未匹配到任何源"
+    else:
+        detail = "引用为空或格式无效"
+    safe_ref = sanitize_for_message(ref, limit=40)
+    logger.warning(
+        f"[{_PLUGIN_NAME}] {kind}源引用「{safe_ref}」{detail}，已跳过该项"
+    )
+
+
+def resolve_source_ref(
+    sources: list[Source], ref: str
+) -> tuple[Source | None, str, list[str]]:
+    """Resolve a display-name or ``ID:<id>`` reference to one source.
+
+    Returns ``(source, reason, candidates)`` where reason is one of
+    ``ok``/``no_match``/``ambiguous``/``invalid``. Local (id "0") never
+    resolves. Exact tiers run before prefix matching, and prefix candidates
+    must be unique; command hints deliberately keep their own first-match
+    semantics.
+    """
+    usable = [source for source in sources if str(source.id) != "0"]
+    norm = _normalize_source_text(ref)
+    if not norm:
+        return None, "invalid", []
+
+    id_match = re.fullmatch(r"id:\s*(\d+)", norm)
+    if id_match:
+        target = id_match.group(1)
+        for source in usable:
+            if str(source.id) == target:
+                return source, "ok", []
+        return None, "no_match", []
+
+    exact = [
+        source
+        for source in usable
+        if norm in _source_display_forms(source.display_name)
+    ]
+    if len(exact) == 1:
+        return exact[0], "ok", []
+    if len(exact) > 1:
+        return None, "ambiguous", _source_candidates(exact)
+
+    exact = [
+        source for source in usable if _normalize_source_text(source.name) == norm
+    ]
+    if len(exact) == 1:
+        return exact[0], "ok", []
+    if len(exact) > 1:
+        return None, "ambiguous", _source_candidates(exact)
+
+    exact = [
+        source
+        for source in usable
+        if _source_display_core(_source_display_forms(source.display_name)[0]) == norm
+    ]
+    if len(exact) == 1:
+        return exact[0], "ok", []
+    if len(exact) > 1:
+        return None, "ambiguous", _source_candidates(exact)
+
+    prefixed = [
+        source
+        for source in usable
+        if any(
+            _normalize_source_text(value).startswith(norm)
+            for value in (
+                source.name,
+                *_source_display_forms(source.display_name),
+                _source_display_core(_source_display_forms(source.display_name)[0]),
+            )
+        )
+    ]
+    if len(prefixed) == 1:
+        return prefixed[0], "ok", []
+    if len(prefixed) > 1:
+        return None, "ambiguous", _source_candidates(prefixed)
+    return None, "no_match", []
+
+
+def filter_blocked_sources(
+    sources: list[Source], blocklist: list[str] | tuple[str, ...]
+) -> list[Source]:
+    """Drop explicitly blocked sources; ambiguous refs never block anything."""
+    blocked: set[str] = set()
+    for raw_ref in blocklist or ():
+        ref = str(raw_ref)
+        source, reason, candidates = resolve_source_ref(sources, ref)
+        if source is not None:
+            blocked.add(str(source.id))
+            continue
+        _warn_source_ref("屏蔽", ref, reason, candidates)
+    return [source for source in sources if str(source.id) not in blocked]
+
+
+def visible_sources_for_config(sources: list[Source], config: dict) -> list[Source]:
+    return filter_blocked_sources(
+        sources,
+        config_str_list(get_config_value(config, "search_source_blocklist", [])),
+    )
+
+
+def searchable_sources_for_config(sources: list[Source], config: dict) -> list[Source]:
+    """Visible sources excluding Local; warn once when everything is blocked."""
+    visible = visible_sources_for_config(sources, config)
+    searchable = [source for source in visible if str(source.id) != "0"]
+    blocklist = config_str_list(
+        get_config_value(config, "search_source_blocklist", [])
+    )
+    if sources and blocklist and not searchable:
+        key = ("屏蔽", "<全部>")
+        if key not in _source_ref_warnings:
+            _source_ref_warnings.add(key)
+            logger.warning(
+                f"[{_PLUGIN_NAME}] search_source_blocklist 屏蔽了全部可搜索源，"
+                "搜索将没有可用源"
+            )
+    return searchable
 
 
 def _bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:
@@ -477,13 +649,31 @@ def _bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:
     return max(minimum, min(parsed, maximum))
 
 
+def _source_extension_key(source: Source) -> str:
+    return source.name.strip().casefold() or source.display_name.strip().casefold()
+
+
+def _lang_preference_rank(lang: str, langs: list[str]) -> int:
+    value = (lang or "").strip().casefold()
+    for index, pref in enumerate(langs):
+        pref_norm = pref.strip().casefold()
+        if value == pref_norm or value.startswith(pref_norm + "-"):
+            return index
+    return len(langs)
+
+
 def select_search_sources(
     sources: list[Source],
     source_hint: str,
     default_source_id: Any,
     max_sources: int,
+    *,
+    priority: list[str] | tuple[str, ...] = (),
+    langs: list[str] | tuple[str, ...] = (),
+    blocklist: list[str] | tuple[str, ...] = (),
 ) -> list[Source]:
     usable = [source for source in sources if str(source.id) != "0"]
+    usable = filter_blocked_sources(usable, blocklist)
     limit = _bounded_int(max_sources, 5, 1, 10)
 
     hint = source_hint.strip().casefold()
@@ -502,20 +692,92 @@ def select_search_sources(
         matches = [source for source in usable if str(source.id) == default_sid]
         if matches:
             return matches
+        if any(str(source.id) == default_sid for source in sources):
+            logger.debug(
+                f"[{_PLUGIN_NAME}] 默认搜索源 ID {default_sid} 已被屏蔽，忽略锁定"
+            )
 
-    # Prefer different extensions before additional language variants of the
-    # same extension, so a small limit is not monopolized by MangaDex variants.
-    primary: list[Source] = []
-    variants: list[Source] = []
-    seen_names: set[str] = set()
-    for source in usable:
-        key = source.name.strip().casefold() or source.display_name.strip().casefold()
-        if key in seen_names:
-            variants.append(source)
+    lang_prefs = [str(pref) for pref in (langs or ())]
+    selected: list[Source] = []
+    selected_ids: set[str] = set()
+    for raw_ref in priority or ():
+        ref = str(raw_ref)
+        source, reason, candidates = resolve_source_ref(usable, ref)
+        if source is None:
+            _warn_source_ref("置顶", ref, reason, candidates)
             continue
-        seen_names.add(key)
-        primary.append(source)
-    return (primary + variants)[:limit]
+        source_id = str(source.id)
+        if source_id in selected_ids:
+            continue
+        selected_ids.add(source_id)
+        selected.append(source)
+
+    represented = {_source_extension_key(source) for source in selected}
+    rest = [source for source in usable if str(source.id) not in selected_ids]
+    diversity: dict[str, int] = {}
+    seen_extensions = set(represented)
+    for source in rest:
+        key = _source_extension_key(source)
+        diversity[str(source.id)] = 0 if key not in seen_extensions else 1
+        seen_extensions.add(key)
+
+    ordered = sorted(
+        enumerate(rest),
+        key=lambda item: (
+            _lang_preference_rank(item[1].lang, lang_prefs),
+            diversity[str(item[1].id)],
+            item[0],
+        ),
+    )
+    picked: list[Source] = []
+    skipped_variants: list[Source] = []
+    for _, source in ordered:
+        if len(selected) + len(picked) >= limit:
+            break
+        key = _source_extension_key(source)
+        if key in represented:
+            skipped_variants.append(source)
+            continue
+        represented.add(key)
+        picked.append(source)
+    # 名额未满时用同扩展的变体补足，保持旧版 primary+variants 的默认顺序。
+    for source in skipped_variants:
+        if len(selected) + len(picked) >= limit:
+            break
+        picked.append(source)
+
+    result = (selected + picked)[:limit]
+    logger.debug(
+        f"[{_PLUGIN_NAME}] 搜索选源: {[source.display_name for source in result]} "
+        f"(上限 {limit}, 语言偏好 {lang_prefs})"
+    )
+    return result
+
+
+def select_search_sources_for_config(
+    sources: list[Source],
+    config: dict,
+    *,
+    source_hint: str = "",
+    max_sources: int | None = None,
+) -> list[Source]:
+    if max_sources is None:
+        max_sources = _bounded_int(
+            get_config_value(config, "search_max_sources", 5), 5, 1, 10
+        )
+    return select_search_sources(
+        sources,
+        source_hint,
+        get_config_value(config, "default_source_id", 0),
+        max_sources,
+        priority=config_str_list(
+            get_config_value(config, "search_source_priority", [])
+        ),
+        langs=config_str_list(get_config_value(config, "search_source_langs", [])),
+        blocklist=config_str_list(
+            get_config_value(config, "search_source_blocklist", [])
+        ),
+    )
 
 
 def ttl_cache_store(
@@ -825,20 +1087,24 @@ async def search_best_match(
     name: str,
     source_filter: Source | None = None,
 ) -> tuple[Manga | None, str | None]:
-    sources = await client.get_sources()
-    if not sources:
+    all_sources = await client.get_sources()
+    if not all_sources:
         return None, "未找到已安装的漫画源"
+    sources = searchable_sources_for_config(all_sources, config)
+    if not sources:
+        return None, "当前没有可用的漫画源"
 
+    visible_ids = {str(source.id) for source in sources}
     if source_filter:
+        if str(source_filter.id) not in visible_ids:
+            return None, "未找到指定漫画源"
         target_sources = [source_filter]
     else:
-        # Same selection as the AI tool path: skip the local source and prefer
-        # distinct extensions before language variants (MangaDex has 60+).
-        target_sources = select_search_sources(
-            sources,
-            "",
-            get_config_value(config, "default_source_id", 0),
-            max_sources=3,
+        # Same selection as the AI tool path; the cap stays at 3 for batch
+        # subscribe speed, independent of search_max_sources. Resolve the
+        # blocklist once against the full catalog.
+        target_sources = select_search_sources_for_config(
+            all_sources, config, max_sources=3
         )
 
     for src in target_sources:
@@ -852,6 +1118,13 @@ async def search_best_match(
         if result.mangas:
             # 源内按标题相关度选优，不再盲取第一条
             ranked, _ = rank_items(name, result.mangas, title_of=lambda m: m.title)
+            # 配置可能在搜索 await 期间被保存：返回前按当前屏蔽列表复验。
+            current_ids = {
+                str(source.id)
+                for source in searchable_sources_for_config(all_sources, config)
+            }
+            if str(ranked[0].source_id) not in current_ids:
+                continue
             return ranked[0], None
 
     return None, "未找到匹配结果"

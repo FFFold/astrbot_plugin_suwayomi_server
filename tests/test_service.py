@@ -494,6 +494,192 @@ class TestMatchSourceHint:
         from suwayomi.service import match_source_hint
         assert match_source_hint(self._sources(), "bilibili") is None
 
+    def test_fullwidth_display_name_is_normalized(self):
+        from suwayomi.service import match_source_hint
+        assert match_source_hint(self._sources(), "拷贝漫画（ZH）").id == "1"
+
+
+class TestResolveSourceRef:
+
+    def _sources(self):
+        from suwayomi.models import Source
+        return [
+            Source(id="0", name="Local", lang="localsourcelang", display_name="Local source"),
+            Source(id="1", name="MangaDex", lang="ur", display_name="MangaDex (UR)"),
+            Source(id="2", name="MangaDex", lang="zh-Hans", display_name="MangaDex (ZH-HANS)"),
+            Source(id="3", name="再漫画", lang="zh", display_name="再漫画 (ZH)"),
+            Source(id="4", name="CopyManga", lang="zh", display_name="拷贝漫画 (ZH)"),
+        ]
+
+    def test_exact_full_display_name_is_case_and_space_insensitive(self):
+        from suwayomi.service import resolve_source_ref
+        src, reason, _ = resolve_source_ref(self._sources(), "  mangadex (zh-hans) ")
+        assert (src.id, reason) == ("2", "ok")
+
+    def test_unique_core_name_and_prefix(self):
+        from suwayomi.service import resolve_source_ref
+        assert resolve_source_ref(self._sources(), "再漫画")[0].id == "3"
+        assert resolve_source_ref(self._sources(), "再")[0].id == "3"
+        assert resolve_source_ref(self._sources(), "Copy")[0].id == "4"
+
+    def test_shared_extension_name_is_ambiguous(self):
+        from suwayomi.service import resolve_source_ref
+        src, reason, candidates = resolve_source_ref(self._sources(), "MangaDex")
+        assert src is None and reason == "ambiguous"
+        assert "MangaDex (UR)" in candidates
+
+    def test_id_escape_hatch_accepts_fullwidth(self):
+        from suwayomi.service import resolve_source_ref
+        src, reason, _ = resolve_source_ref(self._sources(), "ＩＤ：２")
+        assert (src.id, reason) == ("2", "ok")
+
+    def test_fullwidth_display_name_resolves(self):
+        from suwayomi.service import resolve_source_ref
+        src, reason, _ = resolve_source_ref(self._sources(), "拷贝漫画（ZH）")
+        assert (src.id, reason) == ("4", "ok")
+
+    def test_local_source_never_resolves(self):
+        from suwayomi.service import resolve_source_ref
+        assert resolve_source_ref(self._sources(), "Local source")[:2] == (None, "no_match")
+
+    def test_blocklist_filter_removes_only_unique_matches(self):
+        from suwayomi.service import filter_blocked_sources
+        sources = self._sources()
+        blocked = filter_blocked_sources(sources, ["再漫画", "MangaDex", "不存在"])
+        assert [s.id for s in blocked] == ["0", "1", "2", "4"]
+
+    def test_valid_blocklist_ref_does_not_warn_when_filtered_twice(self):
+        from suwayomi import service
+        from suwayomi.service import (
+            filter_blocked_sources,
+            reset_source_selection_warnings,
+        )
+        reset_source_selection_warnings()
+        sources = self._sources()
+        filter_blocked_sources(sources, ["再漫画"])
+        # 源目录变化后（此处模拟移除了再漫画），引用不再命中时必须重新告警，
+        # 否则重命名/卸载的源会悄悄绕过屏蔽。
+        remaining = [source for source in sources if source.id != "3"]
+        filter_blocked_sources(remaining, ["再漫画"])
+        assert ("屏蔽", "再漫画") in service._source_ref_warnings
+
+    def test_ambiguous_candidates_strip_control_chars(self):
+        from suwayomi.models import Source
+        from suwayomi.service import resolve_source_ref
+        sources = [
+            Source(id="1", name="MangaDex", lang="ur",
+                   display_name="MangaDex (UR)\nFORGED"),
+            Source(id="2", name="MangaDex", lang="zh",
+                   display_name="MangaDex (ZH)"),
+        ]
+        _src, reason, candidates = resolve_source_ref(sources, "MangaDex")
+        assert reason == "ambiguous"
+        assert all("\n" not in name and "\r" not in name for name in candidates)
+
+
+class TestSelectSearchSources:
+
+    def _sources(self):
+        from suwayomi.models import Source
+        return [
+            Source(id="0", name="Local", lang="en", display_name="Local"),
+            Source(id="1", name="MangaDex", lang="ur", display_name="MangaDex (UR)"),
+            Source(id="2", name="MangaDex", lang="zh-Hans", display_name="MangaDex (ZH-HANS)"),
+            Source(id="3", name="再漫画", lang="zh", display_name="再漫画 (ZH)"),
+            Source(id="4", name="Rawkuma", lang="ja", display_name="Rawkuma (JA)"),
+        ]
+
+    def test_empty_preferences_match_legacy_selection(self):
+        from suwayomi.service import select_search_sources
+        ids = [s.id for s in select_search_sources(self._sources(), "", 0, 3)]
+        assert ids == ["1", "3", "4"]
+
+    def test_language_preference_skips_ur_and_picks_zh_variant(self):
+        from suwayomi.service import select_search_sources
+        ids = [s.id for s in select_search_sources(
+            self._sources(), "", 0, 3, langs=["zh"]
+        )]
+        # 再漫画 → MangaDex (ZH-HANS) → Rawkuma；MangaDex (UR) 是同一扩展的
+        # 低优先级变体，被扩展去重跳过。
+        assert ids == ["3", "2", "4"]
+
+    def test_priority_order_and_explicit_variants(self):
+        from suwayomi.service import select_search_sources
+        ids = [s.id for s in select_search_sources(
+            self._sources(), "", 0, 3,
+            priority=["再漫画", "MangaDex (UR)", "MangaDex (ZH-HANS)", "再漫画"],
+        )]
+        assert ids == ["3", "1", "2"]
+
+    def test_blocklist_wins_over_priority_and_default(self):
+        from suwayomi.service import select_search_sources
+        ids = [s.id for s in select_search_sources(
+            self._sources(), "", "4", 3,
+            priority=["Rawkuma"], blocklist=["Rawkuma"],
+        )]
+        assert "4" not in ids and ids
+
+    def test_ambiguous_priority_is_skipped(self):
+        from suwayomi.service import select_search_sources
+        ids = [s.id for s in select_search_sources(
+            self._sources(), "", 0, 2, priority=["MangaDex"]
+        )]
+        assert ids == ["1", "3"]
+
+    def test_language_preference_fills_with_other_languages(self):
+        from suwayomi.service import select_search_sources
+        ids = [s.id for s in select_search_sources(
+            self._sources(), "", 0, 4, langs=["zh"]
+        )]
+        # 中文源不足 4 个时用日文源和 MangaDex 变体补足；UR 仍排在最后。
+        assert ids == ["3", "2", "4", "1"]
+
+    def test_fewer_extensions_than_limit_uses_variants_as_filler(self):
+        from suwayomi.models import Source
+        from suwayomi.service import select_search_sources
+        sources = [
+            Source(id="0", name="Local", lang="en", display_name="Local"),
+            Source(id="1", name="MangaDex", lang="ur", display_name="MangaDex (UR)"),
+            Source(id="2", name="MangaDex", lang="zh-Hans", display_name="MangaDex (ZH-HANS)"),
+            Source(id="3", name="MangaDex", lang="en", display_name="MangaDex (EN)"),
+            Source(id="4", name="MangaDex", lang="ja", display_name="MangaDex (JA)"),
+        ]
+        ids = [s.id for s in select_search_sources(sources, "", 0, 5)]
+        # 旧算法 primary + variants 截断；默认配置必须同序补满。
+        assert ids == ["1", "2", "3", "4"]
+
+    def test_config_wrapper_reads_string_lists(self):
+        from suwayomi.service import select_search_sources_for_config
+        config = {"search_sources": {
+            "search_source_priority": "再漫画",
+            "search_source_langs": "zh",
+            "search_source_blocklist": "Rawkuma",
+            "search_max_sources": "2",
+        }}
+        ids = [s.id for s in select_search_sources_for_config(self._sources(), config)]
+        assert ids == ["3", "2"]
+
+    def test_config_wrapper_defaults_to_five(self):
+        from suwayomi.models import Source
+        from suwayomi.service import select_search_sources_for_config
+        sources = self._sources() + [
+            Source(id="5", name="Komiic", lang="zh", display_name="Komiic (ZH)"),
+            Source(id="6", name="NoyAcg", lang="zh-Hant", display_name="NoyAcg (ZH-HANT)"),
+        ]
+        ids = [s.id for s in select_search_sources_for_config(sources, {})]
+        # 6 个可用源、5 个不同扩展 → 默认上限 5；MangaDex (UR) 是同扩展变体。
+        assert len(ids) == 5
+        assert "2" not in ids
+
+    def test_null_language_does_not_crash(self):
+        from suwayomi.models import Source
+        from suwayomi.service import select_search_sources
+        sources = [Source(id="1", name="X", lang=None, display_name="X")]
+        ids = [s.id for s in select_search_sources(
+            sources, "", 0, 5, langs=["zh"]
+        )]
+        assert ids == ["1"]
+
 
 class TestSearchBestMatch:
 
@@ -565,6 +751,75 @@ class TestSearchBestMatch:
 
         assert err is None
         assert manga is target  # 源内按相关度选优，而非盲取第一条
+
+    @pytest.mark.asyncio
+    async def test_batch_uses_language_preference_and_keeps_limit_three(self):
+        from suwayomi.models import Source
+        from suwayomi.service import search_best_match
+
+        sources = [
+            Source(id="1", name="MangaDex", lang="ur", display_name="MangaDex (UR)"),
+            Source(id="2", name="MangaDex", lang="zh-Hans", display_name="MangaDex (ZH-HANS)"),
+            Source(id="3", name="再漫画", lang="zh", display_name="再漫画 (ZH)"),
+        ]
+        client = MagicMock()
+        client.get_sources = AsyncMock(return_value=sources)
+        client.search_manga = AsyncMock(return_value=MagicMock(mangas=[]))
+
+        await search_best_match(
+            client,
+            {"search_sources": {"search_source_langs": ["zh"]}},
+            "安达与岛村",
+        )
+
+        called_ids = [c.args[0] for c in client.search_manga.await_args_list]
+        # 语言偏好先选中文/再漫画；第三个名额用 MangaDex (UR) 变体补足。
+        assert called_ids == ["3", "2", "1"]
+
+    @pytest.mark.asyncio
+    async def test_batch_rejects_blocked_source_filter(self):
+        from suwayomi.models import Source
+        from suwayomi.service import search_best_match
+
+        blocked = Source(id="3", name="再漫画", lang="zh", display_name="再漫画 (ZH)")
+        other = Source(id="1", name="MangaDex", lang="zh-Hans", display_name="MangaDex (ZH-HANS)")
+        client = MagicMock()
+        client.get_sources = AsyncMock(return_value=[blocked, other])
+        client.search_manga = AsyncMock(return_value=MagicMock(mangas=[]))
+
+        manga, err = await search_best_match(
+            client,
+            {"search_sources": {"search_source_blocklist": ["再漫画"]}},
+            "安达与岛村",
+            source_filter=blocked,
+        )
+
+        assert manga is None
+        assert err == "未找到指定漫画源"
+        client.search_manga.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_batch_revalidates_blocklist_after_search(self):
+        from suwayomi.models import Manga, Source
+        from suwayomi.service import search_best_match
+
+        sources = [
+            Source(id="1", name="再漫画", lang="zh", display_name="再漫画 (ZH)"),
+        ]
+        config = {"search_sources": {}}
+        client = MagicMock()
+        client.get_sources = AsyncMock(return_value=sources)
+
+        async def search(source_id, query):
+            # 配置在搜索进行中被保存：结果返回时该源已被屏蔽。
+            config["search_sources"]["search_source_blocklist"] = ["再漫画"]
+            return MagicMock(mangas=[Manga(id=42, source_id=1, url="", title="测试")])
+
+        client.search_manga = search
+        manga, err = await search_best_match(client, config, "测试")
+
+        assert manga is None
+        assert err == "未找到匹配结果"
 
 
 # ── sanitize_for_message（自 bangumi.py 迁入，消息出口统一清洗） ──

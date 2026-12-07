@@ -343,6 +343,10 @@ async def test_config_post_search_and_pack_keys_live(config):
         "bangumi_mirror": False,
         "bangumi_mirror_url": "",
         "file_delivery_max_pages": 500,
+        "search_source_priority": ["拷贝漫画"],
+        "search_source_langs": "zh, zh-Hans",
+        "search_source_blocklist": [" Rawkuma ", "Rawkuma"],
+        "search_max_sources": 7,
     }, rebuild)
 
     assert result["success"] is True
@@ -355,11 +359,20 @@ async def test_config_post_search_and_pack_keys_live(config):
     assert advanced["bangumi_mirror"] is False
     assert advanced["bangumi_mirror_url"] == ""
     assert config["pack"]["file_delivery_max_pages"] == 500
+    sources_cfg = config["search_sources"]
+    assert sources_cfg["search_source_priority"] == ["拷贝漫画"]
+    assert sources_cfg["search_source_langs"] == ["zh", "zh-Hans"]
+    assert sources_cfg["search_source_blocklist"] == ["Rawkuma"]
+    assert sources_cfg["search_max_sources"] == 7
 
     flat = api_config_get(config)
     assert flat["search_result_ranking"] is False
     assert flat["search_display_limit"] == 12
     assert flat["file_delivery_max_pages"] == 500
+    assert flat["search_source_priority"] == ["拷贝漫画"]
+    assert flat["search_source_langs"] == ["zh", "zh-Hans"]
+    assert flat["search_source_blocklist"] == ["Rawkuma"]
+    assert flat["search_max_sources"] == 7
     print(
         f"\n  search keys after save: ranking={flat['search_result_ranking']}, "
         f"limit={flat['search_display_limit']}, max_pages={flat['file_delivery_max_pages']}"

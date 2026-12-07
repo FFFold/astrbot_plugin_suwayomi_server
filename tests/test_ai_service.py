@@ -679,6 +679,67 @@ async def test_agent_search_ranking_disabled_by_string_false():
     assert titles == ["恶役大小姐的执事大人", "我的首推是恶役大小姐"]
 
 
+@pytest.mark.asyncio
+async def test_agent_search_hides_blocked_sources():
+    sources = [_source("1", "再漫画"), _source("2", "Rawkuma", "ja")]
+    calls = []
+    client = SimpleNamespace(get_sources=AsyncMock(return_value=sources))
+
+    async def search(source_id, query):
+        calls.append(str(source_id))
+        return SearchResult(mangas=[])
+
+    client.search_manga = search
+    result = await search_manga_for_agent(
+        client,
+        {"search_sources": {"search_source_blocklist": ["Rawkuma"]}},
+        "测试漫画",
+    )
+
+    assert [s["source_id"] for s in result["available_sources"]] == ["1"]
+    assert calls == ["1"]
+
+
+@pytest.mark.asyncio
+async def test_agent_search_all_sources_hides_blocked_sources():
+    sources = [_source("1", "再漫画"), _source("2", "Rawkuma", "ja")]
+    calls = []
+    client = SimpleNamespace(get_sources=AsyncMock(return_value=sources))
+
+    async def search(source_id, query):
+        calls.append(str(source_id))
+        return SearchResult(mangas=[])
+
+    client.search_manga = search
+    await search_manga_for_agent(
+        client,
+        {"search_sources": {"search_source_blocklist": ["Rawkuma"]}},
+        "测试漫画",
+        search_all_sources=True,
+    )
+
+    assert calls == ["1"]
+
+
+@pytest.mark.asyncio
+async def test_agent_search_drops_results_blocked_mid_flight():
+    sources = [_source("1", "再漫画")]
+    config = {"search_sources": {}}
+
+    async def search(source_id, query):
+        # 配置在搜索 await 期间保存：结果返回时该源已被屏蔽。
+        config["search_sources"]["search_source_blocklist"] = ["再漫画"]
+        return SearchResult(mangas=[_manga(42, "测试漫画", 1)])
+
+    client = SimpleNamespace(
+        get_sources=AsyncMock(return_value=sources),
+        search_manga=search,
+    )
+    result = await search_manga_for_agent(client, config, "测试漫画")
+
+    assert result["results"] == []
+
+
 def test_manga_dict_marks_third_party_data_as_untrusted():
     """T3-06：外部元数据进入 LLM 上下文时须声明「数据非指令」。"""
     from suwayomi.ai_service import manga_to_agent_dict

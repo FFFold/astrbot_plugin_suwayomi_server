@@ -631,3 +631,50 @@ async def test_config_get_returns_search_keys():
         "bangumi_mirror", "bangumi_mirror_url",
     ):
         assert key in out
+
+
+@pytest.mark.asyncio
+async def test_config_post_search_sources_lists_and_limit():
+    cfg = FakeConfig({"server_url": "http://old:4567"})
+
+    result = await api_config_post(cfg, {
+        "server_url": "http://new:4567",
+        "search_source_priority": ["拷贝漫画", "再漫画"],
+        "search_source_langs": "zh, zh-Hans",
+        "search_source_blocklist": [" Rawkuma ", "Rawkuma"],
+        "search_max_sources": 99,
+    }, AsyncMock())
+
+    assert result["success"] is True
+    group = cfg["search_sources"]
+    assert group["search_source_priority"] == ["拷贝漫画", "再漫画"]
+    assert group["search_source_langs"] == ["zh", "zh-Hans"]
+    assert group["search_source_blocklist"] == ["Rawkuma"]
+    assert group["search_max_sources"] == 10  # 超上限钳到 10
+
+
+@pytest.mark.asyncio
+async def test_config_post_search_max_sources_minimum():
+    cfg = FakeConfig({"server_url": "http://old:4567"})
+    await api_config_post(cfg, {
+        "server_url": "http://new:4567",
+        "search_max_sources": 0,
+    }, AsyncMock())
+    assert cfg["search_sources"]["search_max_sources"] == 1
+
+
+def test_config_get_returns_search_sources_keys():
+    cfg = FakeConfig({
+        "search_sources": {
+            "search_source_priority": ["拷贝漫画"],
+            "search_source_langs": ["zh"],
+            "search_source_blocklist": [],
+            "search_max_sources": 5,
+        },
+    })
+    out = api_config_get(cfg)
+    for key in (
+        "search_source_priority", "search_source_langs",
+        "search_source_blocklist", "search_max_sources",
+    ):
+        assert key in out

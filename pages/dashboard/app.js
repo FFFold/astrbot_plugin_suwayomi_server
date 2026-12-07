@@ -1,5 +1,12 @@
 const bridge = window.AstrBotPluginPage;
 
+// Config fields stored as string lists; the form edits them as one item per line.
+const LIST_CONFIG_KEYS = new Set([
+  'search_source_priority',
+  'search_source_langs',
+  'search_source_blocklist',
+]);
+
 // ── State ──────────────────────────────────────────────
 let allSubscriptions = [];
 let allSources = [];
@@ -94,9 +101,14 @@ function initHandlers() {
     const form = e.target;
     const msgEl = document.getElementById('config-msg');
     const data = {};
-    form.querySelectorAll('input, select').forEach(el => {
+    form.querySelectorAll('input, select, textarea').forEach(el => {
       if (!el.name) return;
-      if (el.type === 'number') {
+      if (LIST_CONFIG_KEYS.has(el.name)) {
+        data[el.name] = el.value
+          .split(/[\n,，]+/)
+          .map(item => item.trim())
+          .filter(Boolean);
+      } else if (el.type === 'number') {
         data[el.name] = Number(el.value);
       } else {
         data[el.name] = el.value;
@@ -276,7 +288,7 @@ async function loadConfig() {
     for (const [key, value] of Object.entries(config)) {
       const el = document.getElementById('cfg-' + key);
       if (!el) continue;
-      el.value = value;
+      el.value = Array.isArray(value) ? value.join('\n') : value;
     }
     // Older configs predate t2i_source — never leave the select blank.
     const sourceEl = document.getElementById('cfg-t2i_source');

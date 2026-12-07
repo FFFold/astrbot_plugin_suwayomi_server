@@ -893,7 +893,7 @@ class SuwayomiPlugin(Star):
 
     @manga_group.command("源")
     async def list_sources(self, event: AstrMessageEvent):
-        """列出可用的漫画源（被屏蔽源不显示）"""
+        """列出可用的漫画源"""
         try:
             sources = await self.client.get_sources()
             if not sources:
@@ -903,7 +903,7 @@ class SuwayomiPlugin(Star):
             if not sources:
                 yield event.plain_result("当前没有可用的漫画源。")
                 return
-            lines = ["📚 已安装的漫画源:"]
+            lines = ["📚 漫画源:"]
             for i, src in enumerate(sources, 1):
                 lines.append(f"  [{i}] {sanitize_for_message(src.display_name, limit=40)} ({src.lang})")
             yield event.plain_result("\n".join(lines))
@@ -946,7 +946,7 @@ class SuwayomiPlugin(Star):
                     search_query = f"{keyword} {source_hint}".strip()
                     yield event.plain_result(
                         f"未找到名为「{source_hint}」的漫画源，已将其作为关键词继续搜索。"
-                        "可用「漫画 源」查看全部源。"
+                        "可用「漫画 源」查看源列表。"
                     )
             if not target_sources:
                 # Same selection as the AI tool path: skip the local source,

@@ -206,3 +206,30 @@ def test_migrate_legacy_config_idempotent_and_hand_edit_synced():
     assert cfg["server"]["server_url"] == "http://hand-edited:4567"  # synced
     assert "server_url" not in cfg  # flat key cleaned
     assert migrate_legacy_config(cfg) is False  # settled again
+
+
+def test_search_sources_group_defaults():
+    from suwayomi.config import CONFIG_GROUPS, _LEGACY_KEY_DEFAULTS
+
+    assert CONFIG_GROUPS["search_sources"] == [
+        "search_source_priority",
+        "search_source_langs",
+        "search_source_blocklist",
+        "search_max_sources",
+    ]
+    assert _LEGACY_KEY_DEFAULTS["search_source_priority"] == []
+    assert _LEGACY_KEY_DEFAULTS["search_source_langs"] == []
+    assert _LEGACY_KEY_DEFAULTS["search_source_blocklist"] == []
+    assert _LEGACY_KEY_DEFAULTS["search_max_sources"] == 5
+
+
+def test_config_str_list_normalizes_and_caps():
+    from suwayomi.config import config_str_list
+
+    assert config_str_list("zh, en\nzh-Hant") == ["zh", "en", "zh-Hant"]
+    assert config_str_list([" zh ", 3, "", "ZH"]) == ["zh"]
+    assert config_str_list(None) == []
+    assert config_str_list(123) == []
+    assert config_str_list(["拷贝漫画", "拷贝漫画 "]) == ["拷贝漫画"]
+    assert len(config_str_list([f"x{i}" for i in range(30)])) == 20
+    assert config_str_list("Ａ，ｂ") == ["A", "b"]

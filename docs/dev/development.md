@@ -16,7 +16,7 @@ astrbot_suwayomi_server/
 │   ├── client.py              # Suwayomi GraphQL 异步 HTTP 客户端
 │   ├── config.py              # 分组配置读写、旧版平铺配置迁移（get/set/flatten/migrate）
 │   ├── models.py              # 数据模型定义
-│   ├── service.py             # 业务逻辑层（漫画/章节解析、缓存策略、格式化）
+│   ├── service.py             # 业务逻辑层（漫画/章节解析、搜索选源、缓存策略、格式化）
 │   ├── chapter_view.py        # 章节列表展示模型（scanlator 分组、版本组头、按版本分页、文本行）
 │   ├── ranking.py             # 搜索相关度打分器（归一化 + 五级证据，纯函数零依赖）
 │   ├── bangumi.py             # Bangumi 别名解析（简称→官方名、镜像回退链、探针构建）
@@ -166,7 +166,7 @@ bgm.tv 模糊搜索解析官方译名/别名（top-5 条目 + 日文字形变体
 - `resolve_manga(client, sub_mgr, umo, name_or_id, cmd, *, index_lookup=None)` — 漫画引用解析：`parse_manga_ref` 把输入分成 `ID:数字` / 裸数字（搜索结果编号）/ 名称三类（详见「检索机制」）
 - `resolve_chapter(chapters, chapter_num, manga_name_or_id, cmd)` — 命令层章节选择，委托 `match_chapters`（返回候选 + 匹配结果）；支持编号 `5`、`38.5`、`第5话`、`第01卷`、章节名（精确/唯一包含）与 `ID:123`。名称归一化用 `chapter_name_key`（NFKC → 繁简 → casefold → 去装饰标点 → 剥整数部分前导零，保留 `.`/`-`）。编号命中多个时列候选让用户选；跨单位（如 `第3卷` 只有 `第03话`）或源站编号与名称不一致时也列出候选，不直接命中。AI 工具的 `selector` 不走这套解析，只接受 `latest`/`list`/章节号/`ID:数字`
 - `parse_chapter_number_text(text)` — 编号解析（`5`、`第5话`、`第38.5話`、`第01卷`）
-- 源选择：`select_search_sources`（默认源：排除本地源、扩展名去重、变体补位；命令与 AI 路径共用）、`match_source_hint`（命令侧源提示：前缀/语言代码匹配）、`split_search_query`（从完整消息解析关键词与尾部源提示，多词标题用 `+` 连接）
+- 源选择：`select_search_sources` / `select_search_sources_for_config`（置顶 → 语言偏好 → 扩展多样性 → 变体补位；默认配置等价旧行为）、`visible_sources_for_config` / `searchable_sources_for_config`（屏蔽过滤，后者排除 Local 并诊断全屏蔽）、`resolve_source_ref`（显示名/`ID:` 严格解析）、`match_source_hint`（命令侧源提示：归一化后前缀/语言代码匹配）、`split_search_query`（从完整消息解析关键词与尾部源提示，多词标题用 `+` 连接）。屏蔽列表只对完整源目录解析一次；搜索 await 期间配置变更会在落缓存/返回前复验结果。
 - `get_or_fetch_chapters(client, get_kv_data, put_kv_data, config, manga_id, force)` — 智能缓存/拉取章节
 - `search_best_match(client, config, name, source_filter)` — 跨源搜索最佳匹配
 - 格式化工具：`fmt_chapter_num`、`fmt_chapter_label`、`fmt_delivery_failure_message`（按失败原因区分提示文案）、`normalize_zh`
@@ -353,7 +353,7 @@ AI 工具调用 ──┼──► 选源 ──► 并发搜索各源 ──►
 
 **批量订阅路径（`search_best_match`）：** 取源后同样过滤屏蔽源；每部漫画最多串行尝试 3 个源；源内有结果即用 `rank_items` 取第 1 名返回，不再尝试后续源；不做 Bangumi 扩展 / 截断刷新 / 跨源排序（速度优先）。
 
-**搜索选源（`search_sources` 配置组）：** `select_search_sources_for_config` 读取置顶/语言/屏蔽/上限后调用纯函数 `select_search_sources`：置顶项按显示名（`resolve_source_ref`：完整显示名 → 唯一扩展名 → 去语言后缀核心名 → 唯一前缀，或 `ID:`）解析并优先加入；自动补足按 `(语言偏好排名, 扩展多样性, API 顺序)` 排序，先覆盖不同扩展，名额未满再用变体补足；`search_source_blocklist` 在入口即用 `visible_sources_for_config` 移除，用户侧等同源不存在。默认配置（全空 + 5）与旧逻辑逐条一致。
+**搜索选源（`search_sources` 配置组）：** `select_search_sources_for_config` 读取置顶/语言/屏蔽/上限后调用纯函数 `select_search_sources`：置顶项按显示名（`resolve_source_ref`：完整显示名 → 唯一扩展名 → 去语言后缀核心名 → 唯一前缀，或 `ID:`）解析并优先加入；自动补足按 `(语言偏好排名, 扩展多样性, API 顺序)` 排序，先覆盖不同扩展，名额未满再用变体补足；`search_source_blocklist` 只对完整源目录解析一次（`visible_sources_for_config`），用户侧等同源不存在；搜索 await 期间配置变更会在落缓存/返回前复验，避免订阅到刚被屏蔽的源。默认配置（全空 + 5）与旧逻辑逐条一致。
 
 **漫画引用解析（属于命令层的解析入口）：** `/漫画 章节|阅读|下载 <引用>` 走 `service.resolve_manga`，
 先用 `service.parse_manga_ref` 把输入分成三类：

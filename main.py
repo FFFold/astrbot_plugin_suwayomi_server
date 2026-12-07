@@ -887,13 +887,13 @@ class SuwayomiPlugin(Star):
   /漫画 推送 状态  — 查看推送状态
 
 📋 其他
-  /漫画 源    — 查看已安装的漫画源
+  /漫画 源    — 查看可用的漫画源
   /漫画 帮助  — 显示本帮助"""
         yield event.plain_result(text)
 
     @manga_group.command("源")
     async def list_sources(self, event: AstrMessageEvent):
-        """列出所有已安装的漫画源"""
+        """列出可用的漫画源（被屏蔽源不显示）"""
         try:
             sources = await self.client.get_sources()
             if not sources:

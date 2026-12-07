@@ -131,6 +131,8 @@ main.py (SuwayomiPlugin — thin dispatch layer)
 
 21. **Chapter list pages are cut at version boundaries, not by fixed row count**: `chapter_view.paginate` packs whole versions into 130-weight pages; only a version larger than one page is split (balanced, with a repeated `（续）` band). Cards are capped at `MAX_CARD_PAGES = 4`; remaining pages become text messages with the same page numbers, and a card render failure switches that page and all later ones to text. Pages are always delivered sequentially in order. Each card needs its whole page in one `build_chapter_card` call; never split a page by row count again, or version bands get orphaned at the bottom of a card.
 
+22. **Blocked sources are invisible, not announced**: `search_source_blocklist` is enforced by removing sources at the boundary (`visible_sources_for_config`), so `/漫画 源`, command hints, batch subscribe, and AI `available_sources`/`search_all_sources` all behave as if the source is not installed. Never add a "blocked by admin" message; only admin warnings go to the log. Blocking applies to search discovery only — existing subscriptions still update/read/download from that source. `_LEGACY_KEY_DEFAULTS` doubles as the schema-default source for every grouped key (including the new list keys), so add new keys there AND as invisible top-level schema entries; `test_config.py` enforces the match.
+
 ## Key Helpers
 
 业务逻辑自 0.4.7 起从插件类迁出为依赖注入式独立函数（`main.py` 仅薄调度）。常用入口（均为模块级函数，非 `self.` 方法）：
@@ -142,6 +144,9 @@ main.py (SuwayomiPlugin — thin dispatch layer)
 - `chapter_view.chunk_page(page, limit=1500)` / `fmt_text_line(line)` — 一页切成聊天消息（续消息重复版本组头）与单行文本格式化
 - `cards.build_chapter_card(manga, page, page_no, page_count)` — 一页 `ChapterLine` 渲染成一张章节卡；第一页带完整表头（源名/共 N 话/最近更新/简介），后续页用 `章节续 (i/n)` 迷你头部
 - `service.get_chapter_timestamp(...)` / `service.set_chapter_timestamp(...)` — KV 中的章节拉取时间戳
+- `service.visible_sources_for_config(sources, config)` — 移除 `search_source_blocklist` 命中的源；命令、批量订阅、AI 与 `/漫画 源` 共用
+- `service.select_search_sources_for_config(sources, config, *, source_hint="", max_sources=None)` — 读取置顶/语言/屏蔽/上限并转调纯函数；命令与 AI 共用，批量订阅传 `max_sources=3`
+- `service.select_search_sources(sources, hint, default_source_id, max_sources, *, priority=(), langs=(), blocklist=())` / `service.resolve_source_ref(sources, ref)` — 确定性选源管线与显示名/`ID:` 引用解析（歧义跳过并一次性告警）
 - `service.fmt_chapter_display(ch)` / `service.fmt_chapter_label(ch, num_counts)` — 章节的展示名 / `#num name (ID:xxx)` 标签；内部统一过 `sanitize_for_message` 清洗（源站文本防注入）
 - `service.search_best_match(client, config, name, source_filter)` — 批量订阅用：多源搜索 + 源内 `rank_items` 选优
 - `service.refresh_truncated_titles(client, mangas)` — 并发刷新源站截断标题（原地替换）

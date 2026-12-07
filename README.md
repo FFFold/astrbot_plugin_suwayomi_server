@@ -87,6 +87,8 @@
 > 纯数字一律按搜索结果编号解释；**漫画 ID 必须写成 `ID:151`**。纯数字标题（如《86》）
 > 请先用「漫画 搜索」拿到编号，或使用 `ID:数字`。
 
+> 未指定源名时按「搜索选源」配置取源（默认最多 5 个）；不配置时与旧版一致。
+
 ---
 
 ## 🤖 工具
@@ -283,6 +285,17 @@ uv pip install -r astrbot_suwayomi_server/requirements.txt
 | `ai_results_per_source` | int | `5` | 每个漫画源最多返回的候选数（1-20） |
 | `ai_tool_timeout_sec` | int | `60` | 插件内部的搜索、章节查询或发送超时（10-300 秒）；运行时会自动限制在 AstrBot 工具调用超时以内并预留回传时间 |
 
+### 搜索选源
+
+| 配置项 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `search_source_priority` | list | `[]` | 置顶源，按顺序优先；填显示名（如 `拷贝漫画 (ZH)`）或 `ID:源ID`，每行一个。置顶项排在语言偏好之前，显式写多个语言变体时不会被扩展去重 |
+| `search_source_langs` | list | `[]` | 语言偏好，按顺序优先；`zh` 会匹配 `zh` / `zh-Hans` / `zh-Hant`。留空时保持旧版「优先不同扩展、语言变体排后」的顺序 |
+| `search_source_blocklist` | list | `[]` | 屏蔽源（显示名或 `ID:源ID`）。被屏蔽源在用户侧**等同不存在**：`/漫画 源` 不显示、命令与批量订阅按源名未命中处理、AI 可选源也不包含；已有订阅的更新/阅读/下载不受影响 |
+| `search_max_sources` | int | `5` | `/漫画 搜索` 单次源数上限（1-10）；批量订阅固定 3 个源，AI 工具使用 `ai_max_sources` |
+
+> 未指定源名时按本组配置取源；完全不配置时与旧版行为一致。`default_source_id` 与该组同时存在时，屏蔽优先：锁定的源被屏蔽则该锁定失效。
+
 ### 高级
 
 | 配置项 | 类型 | 默认值 | 说明 |
@@ -290,7 +303,7 @@ uv pip install -r astrbot_suwayomi_server/requirements.txt
 | `check_interval` | int | `60` | 更新检查间隔（分钟） |
 | `chapter_cache_hours` | int | `6` | 章节缓存时长（小时）。`0` = 不自动刷新，`-1` = 总是从源刷新 |
 | `chapter_list_show_cover` | bool | `true` | 「漫画 章节」列表顶部是否显示漫画封面；关闭后该命令不使用卡片渲染（回退纯文本） |
-| `default_source_id` | int | `0` | 默认搜索源 ID，`0` 搜索全部已安装源 |
+| `default_source_id` | int | `0` | 锁定默认搜索源 ID；`0` 表示不锁定，按「搜索选源」规则取源。若指定源被屏蔽，锁定失效 |
 | `search_result_ranking` | bool | `true` | 搜索结果跨源按标题相关度排序（相等 > 包含 > 简称子序列 > 部分重叠），同分保持源顺序；关闭恢复按源分组的旧格式 |
 | `search_alias_expansion` | bool | `true` | 关键词无强命中时通过 Bangumi 解析官方译名/别名并换名重搜（简称「我推恶役」、跨译名「海贼王/航海王」），解析成功时别名也会参与首轮相关度排序增强；需可访问 api.bgm.tv |
 | `search_refresh_truncated_titles` | bool | `true` | 搜索标题以 `...` 结尾时自动从源站详情页刷新为完整标题（需同时开启 `search_result_ranking`，关闭排序时完整恢复旧版行为） |

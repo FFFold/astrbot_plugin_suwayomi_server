@@ -307,8 +307,10 @@ AI 工具调用 ──┼──► 选源 ──► 并发搜索各源 ──►
    ▼
 ① 解析参数 & 选源
    · split_search_query 从整条消息拆出「关键词 + 源名提示」（提示不匹配则并回关键词）
-   · 指定源名 → 单源；未指定 → select_search_sources 默认 ≤5 源
-     （跳过 Local，优先不同扩展，语言变体排后，尊重 default_source_id）
+   · visible_sources_for_config 先移除被屏蔽源（用户侧等同不存在）
+   · 指定源名 → 单源；未指定 → select_search_sources_for_config
+     顺序：置顶源 → 语言偏好 → 扩展去重补足，取 search_max_sources（默认 5）
+     默认配置下等价于旧逻辑：跳过 Local，优先不同扩展，语言变体排后
    │
    ├───────────────────────────────┐
    ▼                               ▼
@@ -325,7 +327,7 @@ AI 工具调用 ──┼──► 选源 ──► 并发搜索各源 ──►
 ⑤ 相关度排序；解析可信时叠加 alias_boost（官方别名子串关联 / 探针溯源，防别名投毒）
                    │
                    ▼
-⑥ 无强命中（<800）且能生成探针：≤3 个探针 × 全部源二轮重搜（每探针每源 15s）
+⑥ 无强命中（<800）且能生成探针：≤3 个探针 × target_sources 二轮重搜（每探针每源 15s）
    新结果并入重排；仍未达 800 则整批丢弃，只提示候选全名
                    │
                    ▼
@@ -347,9 +349,11 @@ AI 工具调用 ──┼──► 选源 ──► 并发搜索各源 ──►
 | 展示上限 | `search_display_limit`（默认 20，范围 1–50） |
 | 编号缓存 | 600s TTL / 按会话上限 64（`_SEARCH_CACHE_MAX_ENTRIES`） |
 
-**AI 工具路径（`suwayomi_search_manga`）：** 选源用 `ai_max_sources`（默认 5，1–10），`search_all_sources=true` 时改用除 Local 外的全部源；每源内先排序再取 `ai_results_per_source`（默认 5）条，按 `manga_id` 跨源去重后统一排序；返回结构化 JSON（稳定 `manga_id`、`source_errors`、操作指引），不发送消息，不做 Bangumi 扩展与截断刷新。
+**AI 工具路径（`suwayomi_search_manga`）：** 选源先用 `visible_sources_for_config` 过滤屏蔽源；默认用 `ai_max_sources`（默认 5，1–10），`search_all_sources=true` 时改用过滤后除 Local 外的全部源；每源内先排序再取 `ai_results_per_source`（默认 5）条，按 `manga_id` 跨源去重后统一排序；返回结构化 JSON（稳定 `manga_id`、`source_errors`、操作指引），不发送消息，不做 Bangumi 扩展与截断刷新。
 
-**批量订阅路径（`search_best_match`）：** 每部漫画最多串行尝试 3 个源；源内有结果即用 `rank_items` 取第 1 名返回，不再尝试后续源；不做 Bangumi 扩展 / 截断刷新 / 跨源排序（速度优先）。
+**批量订阅路径（`search_best_match`）：** 取源后同样过滤屏蔽源；每部漫画最多串行尝试 3 个源；源内有结果即用 `rank_items` 取第 1 名返回，不再尝试后续源；不做 Bangumi 扩展 / 截断刷新 / 跨源排序（速度优先）。
+
+**搜索选源（`search_sources` 配置组）：** `select_search_sources_for_config` 读取置顶/语言/屏蔽/上限后调用纯函数 `select_search_sources`：置顶项按显示名（`resolve_source_ref`：完整显示名 → 唯一扩展名 → 去语言后缀核心名 → 唯一前缀，或 `ID:`）解析并优先加入；自动补足按 `(语言偏好排名, 扩展多样性, API 顺序)` 排序，同一扩展只保留一个变体；`search_source_blocklist` 在入口即用 `visible_sources_for_config` 移除，用户侧等同源不存在。默认配置（全空 + 5）与旧逻辑逐条一致。
 
 **漫画引用解析（属于命令层的解析入口）：** `/漫画 章节|阅读|下载 <引用>` 走 `service.resolve_manga`，
 先用 `service.parse_manga_ref` 把输入分成三类：

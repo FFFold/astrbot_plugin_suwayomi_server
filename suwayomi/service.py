@@ -474,13 +474,11 @@ def match_source_hint(sources: list[Source], hint: str) -> Source | None:
 
 
 _source_ref_warnings: set[tuple[str, str]] = set()
-_resolved_blocklist_refs: set[str] = set()
 
 
 def reset_source_selection_warnings() -> None:
     """Forget one-time source-ref warnings (after a config save or in tests)."""
     _source_ref_warnings.clear()
-    _resolved_blocklist_refs.clear()
 
 
 def _normalize_source_text(value: Any) -> str:
@@ -506,7 +504,8 @@ def _source_candidates(matches: list[Source]) -> list[str]:
         if name in seen:
             continue
         seen.add(name)
-        candidates.append(name)
+        # 源站/扩展提供的显示名是不可信文本：日志里不得带换行伪造条目。
+        candidates.append(sanitize_for_message(name, limit=40))
         if len(candidates) >= 5:
             break
     return candidates
@@ -525,7 +524,10 @@ def _warn_source_ref(
         detail = "未匹配到任何源"
     else:
         detail = "引用为空或格式无效"
-    logger.warning(f"[{_PLUGIN_NAME}] {kind}源引用「{ref}」{detail}，已跳过该项")
+    safe_ref = sanitize_for_message(ref, limit=40)
+    logger.warning(
+        f"[{_PLUGIN_NAME}] {kind}源引用「{safe_ref}」{detail}，已跳过该项"
+    )
 
 
 def resolve_source_ref(
@@ -606,14 +608,9 @@ def filter_blocked_sources(
     blocked: set[str] = set()
     for raw_ref in blocklist or ():
         ref = str(raw_ref)
-        ref_key = _normalize_source_text(ref)
         source, reason, candidates = resolve_source_ref(sources, ref)
         if source is not None:
             blocked.add(str(source.id))
-            _resolved_blocklist_refs.add(ref_key)
-            continue
-        # 同一配置项在已过滤列表上再次应用时不再误报“未匹配”。
-        if ref_key in _resolved_blocklist_refs:
             continue
         _warn_source_ref("屏蔽", ref, reason, candidates)
     return [source for source in sources if str(source.id) not in blocked]
@@ -624,6 +621,24 @@ def visible_sources_for_config(sources: list[Source], config: dict) -> list[Sour
         sources,
         config_str_list(get_config_value(config, "search_source_blocklist", [])),
     )
+
+
+def searchable_sources_for_config(sources: list[Source], config: dict) -> list[Source]:
+    """Visible sources excluding Local; warn once when everything is blocked."""
+    visible = visible_sources_for_config(sources, config)
+    searchable = [source for source in visible if str(source.id) != "0"]
+    blocklist = config_str_list(
+        get_config_value(config, "search_source_blocklist", [])
+    )
+    if sources and blocklist and not searchable:
+        key = ("屏蔽", "<全部>")
+        if key not in _source_ref_warnings:
+            _source_ref_warnings.add(key)
+            logger.warning(
+                f"[{_PLUGIN_NAME}] search_source_blocklist 屏蔽了全部可搜索源，"
+                "搜索将没有可用源"
+            )
+    return searchable
 
 
 def _bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:
@@ -639,7 +654,7 @@ def _source_extension_key(source: Source) -> str:
 
 
 def _lang_preference_rank(lang: str, langs: list[str]) -> int:
-    value = lang.strip().casefold()
+    value = (lang or "").strip().casefold()
     for index, pref in enumerate(langs):
         pref_norm = pref.strip().casefold()
         if value == pref_norm or value.startswith(pref_norm + "-"):
@@ -1072,10 +1087,10 @@ async def search_best_match(
     name: str,
     source_filter: Source | None = None,
 ) -> tuple[Manga | None, str | None]:
-    sources = await client.get_sources()
-    if not sources:
+    all_sources = await client.get_sources()
+    if not all_sources:
         return None, "未找到已安装的漫画源"
-    sources = visible_sources_for_config(sources, config)
+    sources = searchable_sources_for_config(all_sources, config)
     if not sources:
         return None, "当前没有可用的漫画源"
 
@@ -1086,9 +1101,10 @@ async def search_best_match(
         target_sources = [source_filter]
     else:
         # Same selection as the AI tool path; the cap stays at 3 for batch
-        # subscribe speed, independent of search_max_sources.
+        # subscribe speed, independent of search_max_sources. Resolve the
+        # blocklist once against the full catalog.
         target_sources = select_search_sources_for_config(
-            sources, config, max_sources=3
+            all_sources, config, max_sources=3
         )
 
     for src in target_sources:
@@ -1102,6 +1118,13 @@ async def search_best_match(
         if result.mangas:
             # 源内按标题相关度选优，不再盲取第一条
             ranked, _ = rank_items(name, result.mangas, title_of=lambda m: m.title)
+            # 配置可能在搜索 await 期间被保存：返回前按当前屏蔽列表复验。
+            current_ids = {
+                str(source.id)
+                for source in searchable_sources_for_config(all_sources, config)
+            }
+            if str(ranked[0].source_id) not in current_ids:
+                continue
             return ranked[0], None
 
     return None, "未找到匹配结果"

@@ -16,9 +16,9 @@ from .service import (
     fmt_chapter_num,
     get_or_fetch_chapters,
     sanitize_for_message,
+    searchable_sources_for_config,
     select_search_sources,
     select_search_sources_for_config,
-    visible_sources_for_config,
 )
 
 from astrbot.api import logger
@@ -164,22 +164,18 @@ async def search_manga_for_agent(
     if not query:
         return {"success": False, "error": "query 不能为空", "results": []}
 
-    sources = await client.get_sources()
-    sources = visible_sources_for_config(sources, config)
+    all_sources = await client.get_sources()
+    sources = searchable_sources_for_config(all_sources, config)
     max_sources = _bounded_int(get_config_value(config, "ai_max_sources", 5), 5, 1, 10)
     per_source_limit = _bounded_int(
         get_config_value(config, "ai_results_per_source", 5), 5, 1, 20
     )
-    available_sources = [
-        source_to_agent_dict(source)
-        for source in sources
-        if str(source.id) != "0"
-    ]
+    available_sources = [source_to_agent_dict(source) for source in sources]
     if search_all_sources:
-        target_sources = [source for source in sources if str(source.id) != "0"]
+        target_sources = sources
     else:
         target_sources = select_search_sources_for_config(
-            sources,
+            all_sources,
             config,
             source_hint=source_hint,
             max_sources=max_sources,
@@ -222,12 +218,21 @@ async def search_manga_for_agent(
     seen_ids: set[int] = set()
     successful_sources = 0
 
+    current_ids = {
+        str(source.id)
+        for source in searchable_sources_for_config(all_sources, config)
+    }
     for source, search_result, error in responses:
         if error is not None:
             errors.append({"source": source.display_name, "error": error})
             continue
         successful_sources += 1
-        mangas = search_result.mangas
+        # 配置可能在搜索 await 期间被保存：返回前按当前屏蔽列表复验。
+        mangas = [
+            manga
+            for manga in search_result.mangas
+            if str(manga.source_id) in current_ids
+        ]
         if ranking_on:
             # 每源先按相关度排序再截取：源自身排序差时（真目标在第 6 位）
             # 直接按源序取前 N 条会把它挡在 Agent 之外

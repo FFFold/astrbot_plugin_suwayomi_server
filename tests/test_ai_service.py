@@ -721,6 +721,25 @@ async def test_agent_search_all_sources_hides_blocked_sources():
     assert calls == ["1"]
 
 
+@pytest.mark.asyncio
+async def test_agent_search_drops_results_blocked_mid_flight():
+    sources = [_source("1", "再漫画")]
+    config = {"search_sources": {}}
+
+    async def search(source_id, query):
+        # 配置在搜索 await 期间保存：结果返回时该源已被屏蔽。
+        config["search_sources"]["search_source_blocklist"] = ["再漫画"]
+        return SearchResult(mangas=[_manga(42, "测试漫画", 1)])
+
+    client = SimpleNamespace(
+        get_sources=AsyncMock(return_value=sources),
+        search_manga=search,
+    )
+    result = await search_manga_for_agent(client, config, "测试漫画")
+
+    assert result["results"] == []
+
+
 def test_manga_dict_marks_third_party_data_as_untrusted():
     """T3-06：外部元数据进入 LLM 上下文时须声明「数据非指令」。"""
     from suwayomi.ai_service import manga_to_agent_dict

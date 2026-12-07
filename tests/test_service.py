@@ -555,9 +555,26 @@ class TestResolveSourceRef:
             reset_source_selection_warnings,
         )
         reset_source_selection_warnings()
-        first = filter_blocked_sources(self._sources(), ["再漫画"])
-        filter_blocked_sources(first, ["再漫画"])
-        assert service._source_ref_warnings == set()
+        sources = self._sources()
+        filter_blocked_sources(sources, ["再漫画"])
+        # 源目录变化后（此处模拟移除了再漫画），引用不再命中时必须重新告警，
+        # 否则重命名/卸载的源会悄悄绕过屏蔽。
+        remaining = [source for source in sources if source.id != "3"]
+        filter_blocked_sources(remaining, ["再漫画"])
+        assert ("屏蔽", "再漫画") in service._source_ref_warnings
+
+    def test_ambiguous_candidates_strip_control_chars(self):
+        from suwayomi.models import Source
+        from suwayomi.service import resolve_source_ref
+        sources = [
+            Source(id="1", name="MangaDex", lang="ur",
+                   display_name="MangaDex (UR)\nFORGED"),
+            Source(id="2", name="MangaDex", lang="zh",
+                   display_name="MangaDex (ZH)"),
+        ]
+        _src, reason, candidates = resolve_source_ref(sources, "MangaDex")
+        assert reason == "ambiguous"
+        assert all("\n" not in name and "\r" not in name for name in candidates)
 
 
 class TestSelectSearchSources:
@@ -653,6 +670,15 @@ class TestSelectSearchSources:
         # 6 个可用源、5 个不同扩展 → 默认上限 5；MangaDex (UR) 是同扩展变体。
         assert len(ids) == 5
         assert "2" not in ids
+
+    def test_null_language_does_not_crash(self):
+        from suwayomi.models import Source
+        from suwayomi.service import select_search_sources
+        sources = [Source(id="1", name="X", lang=None, display_name="X")]
+        ids = [s.id for s in select_search_sources(
+            sources, "", 0, 5, langs=["zh"]
+        )]
+        assert ids == ["1"]
 
 
 class TestSearchBestMatch:
@@ -771,6 +797,29 @@ class TestSearchBestMatch:
         assert manga is None
         assert err == "未找到指定漫画源"
         client.search_manga.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_batch_revalidates_blocklist_after_search(self):
+        from suwayomi.models import Manga, Source
+        from suwayomi.service import search_best_match
+
+        sources = [
+            Source(id="1", name="再漫画", lang="zh", display_name="再漫画 (ZH)"),
+        ]
+        config = {"search_sources": {}}
+        client = MagicMock()
+        client.get_sources = AsyncMock(return_value=sources)
+
+        async def search(source_id, query):
+            # 配置在搜索进行中被保存：结果返回时该源已被屏蔽。
+            config["search_sources"]["search_source_blocklist"] = ["再漫画"]
+            return MagicMock(mangas=[Manga(id=42, source_id=1, url="", title="测试")])
+
+        client.search_manga = search
+        manga, err = await search_best_match(client, config, "测试")
+
+        assert manga is None
+        assert err == "未找到匹配结果"
 
 
 # ── sanitize_for_message（自 bangumi.py 迁入，消息出口统一清洗） ──

@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-07
+
 ### Added
 
-- 搜索选源配置组（`search_sources`）：置顶源、语言偏好、不可见硬屏蔽、命令源数上限；显示名或 `ID:` 引用，歧义安全跳过；默认配置与旧版行为一致
+- **搜索选源配置组** — 新增独立「搜索选源」组 `search_sources`：`search_source_priority`（置顶源）、`search_source_langs`（语言偏好，`zh` 匹配 `zh-Hans` / `zh-Hant`）、`search_source_blocklist`（硬屏蔽）、`search_max_sources`（`/漫画 搜索` 源数上限 1–10）。选源顺序为置顶 → 语言偏好与扩展多样性 → 名额未满用变体补足；默认配置与旧版逐条一致，批量订阅仍为 3 源，AI 工具仍用 `ai_max_sources`
+- **显示名/ID 源引用** — 置顶与屏蔽支持显示名（如 `拷贝漫画 (ZH)`）或 `ID:源ID`，NFKC/大小写/空白归一化；匹配顺序为完整显示名 → 唯一扩展名 → 去语言后缀核心名 → 唯一前缀，歧义引用安全跳过并写一次性 admin 日志
+- **不可见硬屏蔽** — 被屏蔽源从 `/漫画 源`、命令源名提示、批量订阅与 AI 可选源中消失，表现与未安装一致；已有订阅的更新/阅读/下载不受影响。搜索期间保存屏蔽列表时，结果会在落缓存/返回前复验，避免订阅到刚被屏蔽的源
 
 ## [0.8.1] - 2026-11-30
 

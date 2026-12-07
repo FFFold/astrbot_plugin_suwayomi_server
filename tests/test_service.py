@@ -494,6 +494,10 @@ class TestMatchSourceHint:
         from suwayomi.service import match_source_hint
         assert match_source_hint(self._sources(), "bilibili") is None
 
+    def test_fullwidth_display_name_is_normalized(self):
+        from suwayomi.service import match_source_hint
+        assert match_source_hint(self._sources(), "拷贝漫画（ZH）").id == "1"
+
 
 class TestResolveSourceRef:
 
@@ -529,6 +533,11 @@ class TestResolveSourceRef:
         src, reason, _ = resolve_source_ref(self._sources(), "ＩＤ：２")
         assert (src.id, reason) == ("2", "ok")
 
+    def test_fullwidth_display_name_resolves(self):
+        from suwayomi.service import resolve_source_ref
+        src, reason, _ = resolve_source_ref(self._sources(), "拷贝漫画（ZH）")
+        assert (src.id, reason) == ("4", "ok")
+
     def test_local_source_never_resolves(self):
         from suwayomi.service import resolve_source_ref
         assert resolve_source_ref(self._sources(), "Local source")[:2] == (None, "no_match")
@@ -538,6 +547,17 @@ class TestResolveSourceRef:
         sources = self._sources()
         blocked = filter_blocked_sources(sources, ["再漫画", "MangaDex", "不存在"])
         assert [s.id for s in blocked] == ["0", "1", "2", "4"]
+
+    def test_valid_blocklist_ref_does_not_warn_when_filtered_twice(self):
+        from suwayomi import service
+        from suwayomi.service import (
+            filter_blocked_sources,
+            reset_source_selection_warnings,
+        )
+        reset_source_selection_warnings()
+        first = filter_blocked_sources(self._sources(), ["再漫画"])
+        filter_blocked_sources(first, ["再漫画"])
+        assert service._source_ref_warnings == set()
 
 
 class TestSelectSearchSources:
@@ -594,8 +614,22 @@ class TestSelectSearchSources:
         ids = [s.id for s in select_search_sources(
             self._sources(), "", 0, 4, langs=["zh"]
         )]
-        # 中文源不足 4 个时用日文源补足；MangaDex (UR) 仍被扩展去重跳过。
-        assert ids == ["3", "2", "4"]
+        # 中文源不足 4 个时用日文源和 MangaDex 变体补足；UR 仍排在最后。
+        assert ids == ["3", "2", "4", "1"]
+
+    def test_fewer_extensions_than_limit_uses_variants_as_filler(self):
+        from suwayomi.models import Source
+        from suwayomi.service import select_search_sources
+        sources = [
+            Source(id="0", name="Local", lang="en", display_name="Local"),
+            Source(id="1", name="MangaDex", lang="ur", display_name="MangaDex (UR)"),
+            Source(id="2", name="MangaDex", lang="zh-Hans", display_name="MangaDex (ZH-HANS)"),
+            Source(id="3", name="MangaDex", lang="en", display_name="MangaDex (EN)"),
+            Source(id="4", name="MangaDex", lang="ja", display_name="MangaDex (JA)"),
+        ]
+        ids = [s.id for s in select_search_sources(sources, "", 0, 5)]
+        # 旧算法 primary + variants 截断；默认配置必须同序补满。
+        assert ids == ["1", "2", "3", "4"]
 
     def test_config_wrapper_reads_string_lists(self):
         from suwayomi.service import select_search_sources_for_config
@@ -713,7 +747,8 @@ class TestSearchBestMatch:
         )
 
         called_ids = [c.args[0] for c in client.search_manga.await_args_list]
-        assert called_ids == ["3", "2"]
+        # 语言偏好先选中文/再漫画；第三个名额用 MangaDex (UR) 变体补足。
+        assert called_ids == ["3", "2", "1"]
 
     @pytest.mark.asyncio
     async def test_batch_rejects_blocked_source_filter(self):

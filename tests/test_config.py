@@ -233,3 +233,15 @@ def test_config_str_list_normalizes_and_caps():
     assert config_str_list(["拷贝漫画", "拷贝漫画 "]) == ["拷贝漫画"]
     assert len(config_str_list([f"x{i}" for i in range(30)])) == 20
     assert config_str_list("Ａ，ｂ") == ["A", "b"]
+
+
+def test_migrate_legacy_list_keys_into_real_lists():
+    cfg = {
+        "search_source_langs": "zh,en",
+        "search_source_blocklist": ["Rawkuma"],
+    }
+    assert migrate_legacy_config(cfg) is True
+    assert cfg["search_sources"]["search_source_langs"] == ["zh", "en"]
+    assert cfg["search_sources"]["search_source_blocklist"] == ["Rawkuma"]
+    assert "search_source_langs" not in cfg
+    assert "search_source_blocklist" not in cfg

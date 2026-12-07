@@ -81,6 +81,8 @@ _BOOL_LEGACY_KEYS = {
 
 def _normalize_legacy_value(key: str, value: Any) -> Any | None:
     """把手改配置文件产生的字符串旧值规范化为目标类型；无法规范化返回 None。"""
+    if isinstance(_LEGACY_KEY_DEFAULTS.get(key), list):
+        return config_str_list(value)
     if key in _INT_LEGACY_KEYS:
         if isinstance(value, bool):
             return None

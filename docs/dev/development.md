@@ -353,7 +353,7 @@ AI 工具调用 ──┼──► 选源 ──► 并发搜索各源 ──►
 
 **批量订阅路径（`search_best_match`）：** 取源后同样过滤屏蔽源；每部漫画最多串行尝试 3 个源；源内有结果即用 `rank_items` 取第 1 名返回，不再尝试后续源；不做 Bangumi 扩展 / 截断刷新 / 跨源排序（速度优先）。
 
-**搜索选源（`search_sources` 配置组）：** `select_search_sources_for_config` 读取置顶/语言/屏蔽/上限后调用纯函数 `select_search_sources`：置顶项按显示名（`resolve_source_ref`：完整显示名 → 唯一扩展名 → 去语言后缀核心名 → 唯一前缀，或 `ID:`）解析并优先加入；自动补足按 `(语言偏好排名, 扩展多样性, API 顺序)` 排序，同一扩展只保留一个变体；`search_source_blocklist` 在入口即用 `visible_sources_for_config` 移除，用户侧等同源不存在。默认配置（全空 + 5）与旧逻辑逐条一致。
+**搜索选源（`search_sources` 配置组）：** `select_search_sources_for_config` 读取置顶/语言/屏蔽/上限后调用纯函数 `select_search_sources`：置顶项按显示名（`resolve_source_ref`：完整显示名 → 唯一扩展名 → 去语言后缀核心名 → 唯一前缀，或 `ID:`）解析并优先加入；自动补足按 `(语言偏好排名, 扩展多样性, API 顺序)` 排序，先覆盖不同扩展，名额未满再用变体补足；`search_source_blocklist` 在入口即用 `visible_sources_for_config` 移除，用户侧等同源不存在。默认配置（全空 + 5）与旧逻辑逐条一致。
 
 **漫画引用解析（属于命令层的解析入口）：** `/漫画 章节|阅读|下载 <引用>` 走 `service.resolve_manga`，
 先用 `service.parse_manga_ref` 把输入分成三类：

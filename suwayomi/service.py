@@ -449,32 +449,38 @@ def match_source_hint(sources: list[Source], hint: str) -> Source | None:
     Matches when the hint is a prefix of the source's name or display name,
     or equals its language code. The local source (id "0") is excluded — it
     crashes searches. A hint that does not match any source is treated as part
-    of the manga keyword by the caller.
+    of the manga keyword by the caller. Normalization is shared with the
+    strict config resolver, but the first hit wins (temporary user input).
     """
-    hint = (hint or "").strip().casefold()
-    if not hint:
+    hint_norm = _normalize_source_text(hint)
+    if not hint_norm:
         return None
     for src in sources:
         if str(src.id) == "0":
             continue
-        display_core = src.display_name.split(" (")[0].casefold()
+        name = _normalize_source_text(src.name)
+        display, display_compact = _source_display_forms(src.display_name)
+        core = _source_display_core(display)
+        lang = _normalize_source_text(src.lang)
         if (
-            hint == src.name.casefold()
-            or src.name.casefold().startswith(hint)
-            or hint == display_core
-            or display_core.startswith(hint)
-            or hint == src.lang.casefold()
+            hint_norm in (name, display, display_compact, core, lang)
+            or name.startswith(hint_norm)
+            or display.startswith(hint_norm)
+            or display_compact.startswith(hint_norm)
+            or core.startswith(hint_norm)
         ):
             return src
     return None
 
 
 _source_ref_warnings: set[tuple[str, str]] = set()
+_resolved_blocklist_refs: set[str] = set()
 
 
 def reset_source_selection_warnings() -> None:
     """Forget one-time source-ref warnings (after a config save or in tests)."""
     _source_ref_warnings.clear()
+    _resolved_blocklist_refs.clear()
 
 
 def _normalize_source_text(value: Any) -> str:
@@ -484,6 +490,12 @@ def _normalize_source_text(value: Any) -> str:
 
 def _source_display_core(display_name: str) -> str:
     return re.sub(r"\s*\([^)]*\)\s*$", "", display_name or "").strip()
+
+
+def _source_display_forms(display_name: str) -> tuple[str, str]:
+    """Return normalized display name and its no-space-before-paren variant."""
+    display = _normalize_source_text(display_name)
+    return display, re.sub(r"\s+\(", "(", display)
 
 
 def _source_candidates(matches: list[Source]) -> list[str]:
@@ -543,7 +555,7 @@ def resolve_source_ref(
     exact = [
         source
         for source in usable
-        if _normalize_source_text(source.display_name) == norm
+        if norm in _source_display_forms(source.display_name)
     ]
     if len(exact) == 1:
         return exact[0], "ok", []
@@ -561,7 +573,7 @@ def resolve_source_ref(
     exact = [
         source
         for source in usable
-        if _normalize_source_text(_source_display_core(source.display_name)) == norm
+        if _source_display_core(_source_display_forms(source.display_name)[0]) == norm
     ]
     if len(exact) == 1:
         return exact[0], "ok", []
@@ -575,8 +587,8 @@ def resolve_source_ref(
             _normalize_source_text(value).startswith(norm)
             for value in (
                 source.name,
-                source.display_name,
-                _source_display_core(source.display_name),
+                *_source_display_forms(source.display_name),
+                _source_display_core(_source_display_forms(source.display_name)[0]),
             )
         )
     ]
@@ -594,9 +606,14 @@ def filter_blocked_sources(
     blocked: set[str] = set()
     for raw_ref in blocklist or ():
         ref = str(raw_ref)
+        ref_key = _normalize_source_text(ref)
         source, reason, candidates = resolve_source_ref(sources, ref)
         if source is not None:
             blocked.add(str(source.id))
+            _resolved_blocklist_refs.add(ref_key)
+            continue
+        # 同一配置项在已过滤列表上再次应用时不再误报“未匹配”。
+        if ref_key in _resolved_blocklist_refs:
             continue
         _warn_source_ref("屏蔽", ref, reason, candidates)
     return [source for source in sources if str(source.id) not in blocked]
@@ -698,13 +715,20 @@ def select_search_sources(
         ),
     )
     picked: list[Source] = []
+    skipped_variants: list[Source] = []
     for _, source in ordered:
         if len(selected) + len(picked) >= limit:
             break
         key = _source_extension_key(source)
         if key in represented:
+            skipped_variants.append(source)
             continue
         represented.add(key)
+        picked.append(source)
+    # 名额未满时用同扩展的变体补足，保持旧版 primary+variants 的默认顺序。
+    for source in skipped_variants:
+        if len(selected) + len(picked) >= limit:
+            break
         picked.append(source)
 
     result = (selected + picked)[:limit]

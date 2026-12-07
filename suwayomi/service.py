@@ -617,13 +617,31 @@ def _bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:
     return max(minimum, min(parsed, maximum))
 
 
+def _source_extension_key(source: Source) -> str:
+    return source.name.strip().casefold() or source.display_name.strip().casefold()
+
+
+def _lang_preference_rank(lang: str, langs: list[str]) -> int:
+    value = lang.strip().casefold()
+    for index, pref in enumerate(langs):
+        pref_norm = pref.strip().casefold()
+        if value == pref_norm or value.startswith(pref_norm + "-"):
+            return index
+    return len(langs)
+
+
 def select_search_sources(
     sources: list[Source],
     source_hint: str,
     default_source_id: Any,
     max_sources: int,
+    *,
+    priority: list[str] | tuple[str, ...] = (),
+    langs: list[str] | tuple[str, ...] = (),
+    blocklist: list[str] | tuple[str, ...] = (),
 ) -> list[Source]:
     usable = [source for source in sources if str(source.id) != "0"]
+    usable = filter_blocked_sources(usable, blocklist)
     limit = _bounded_int(max_sources, 5, 1, 10)
 
     hint = source_hint.strip().casefold()
@@ -642,20 +660,85 @@ def select_search_sources(
         matches = [source for source in usable if str(source.id) == default_sid]
         if matches:
             return matches
+        if any(str(source.id) == default_sid for source in sources):
+            logger.debug(
+                f"[{_PLUGIN_NAME}] 默认搜索源 ID {default_sid} 已被屏蔽，忽略锁定"
+            )
 
-    # Prefer different extensions before additional language variants of the
-    # same extension, so a small limit is not monopolized by MangaDex variants.
-    primary: list[Source] = []
-    variants: list[Source] = []
-    seen_names: set[str] = set()
-    for source in usable:
-        key = source.name.strip().casefold() or source.display_name.strip().casefold()
-        if key in seen_names:
-            variants.append(source)
+    lang_prefs = [str(pref) for pref in (langs or ())]
+    selected: list[Source] = []
+    selected_ids: set[str] = set()
+    for raw_ref in priority or ():
+        ref = str(raw_ref)
+        source, reason, candidates = resolve_source_ref(usable, ref)
+        if source is None:
+            _warn_source_ref("置顶", ref, reason, candidates)
             continue
-        seen_names.add(key)
-        primary.append(source)
-    return (primary + variants)[:limit]
+        source_id = str(source.id)
+        if source_id in selected_ids:
+            continue
+        selected_ids.add(source_id)
+        selected.append(source)
+
+    represented = {_source_extension_key(source) for source in selected}
+    rest = [source for source in usable if str(source.id) not in selected_ids]
+    diversity: dict[str, int] = {}
+    seen_extensions = set(represented)
+    for source in rest:
+        key = _source_extension_key(source)
+        diversity[str(source.id)] = 0 if key not in seen_extensions else 1
+        seen_extensions.add(key)
+
+    ordered = sorted(
+        enumerate(rest),
+        key=lambda item: (
+            _lang_preference_rank(item[1].lang, lang_prefs),
+            diversity[str(item[1].id)],
+            item[0],
+        ),
+    )
+    picked: list[Source] = []
+    for _, source in ordered:
+        if len(selected) + len(picked) >= limit:
+            break
+        key = _source_extension_key(source)
+        if key in represented:
+            continue
+        represented.add(key)
+        picked.append(source)
+
+    result = (selected + picked)[:limit]
+    logger.debug(
+        f"[{_PLUGIN_NAME}] 搜索选源: {[source.display_name for source in result]} "
+        f"(上限 {limit}, 语言偏好 {lang_prefs})"
+    )
+    return result
+
+
+def select_search_sources_for_config(
+    sources: list[Source],
+    config: dict,
+    *,
+    source_hint: str = "",
+    max_sources: int | None = None,
+) -> list[Source]:
+    if max_sources is None:
+        max_sources = _bounded_int(
+            get_config_value(config, "search_max_sources", 5), 5, 1, 10
+        )
+    return select_search_sources(
+        sources,
+        source_hint,
+        get_config_value(config, "default_source_id", 0),
+        max_sources,
+        priority=config_str_list(
+            get_config_value(config, "search_source_priority", [])
+        ),
+        langs=config_str_list(get_config_value(config, "search_source_langs", [])),
+        blocklist=config_str_list(
+            get_config_value(config, "search_source_blocklist", [])
+        ),
+    )
 
 
 def ttl_cache_store(
@@ -968,17 +1051,20 @@ async def search_best_match(
     sources = await client.get_sources()
     if not sources:
         return None, "未找到已安装的漫画源"
+    sources = visible_sources_for_config(sources, config)
+    if not sources:
+        return None, "当前没有可用的漫画源"
 
+    visible_ids = {str(source.id) for source in sources}
     if source_filter:
+        if str(source_filter.id) not in visible_ids:
+            return None, "未找到指定漫画源"
         target_sources = [source_filter]
     else:
-        # Same selection as the AI tool path: skip the local source and prefer
-        # distinct extensions before language variants (MangaDex has 60+).
-        target_sources = select_search_sources(
-            sources,
-            "",
-            get_config_value(config, "default_source_id", 0),
-            max_sources=3,
+        # Same selection as the AI tool path; the cap stays at 3 for batch
+        # subscribe speed, independent of search_max_sources.
+        target_sources = select_search_sources_for_config(
+            sources, config, max_sources=3
         )
 
     for src in target_sources:

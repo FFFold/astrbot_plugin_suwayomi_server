@@ -495,6 +495,51 @@ class TestMatchSourceHint:
         assert match_source_hint(self._sources(), "bilibili") is None
 
 
+class TestResolveSourceRef:
+
+    def _sources(self):
+        from suwayomi.models import Source
+        return [
+            Source(id="0", name="Local", lang="localsourcelang", display_name="Local source"),
+            Source(id="1", name="MangaDex", lang="ur", display_name="MangaDex (UR)"),
+            Source(id="2", name="MangaDex", lang="zh-Hans", display_name="MangaDex (ZH-HANS)"),
+            Source(id="3", name="再漫画", lang="zh", display_name="再漫画 (ZH)"),
+            Source(id="4", name="CopyManga", lang="zh", display_name="拷贝漫画 (ZH)"),
+        ]
+
+    def test_exact_full_display_name_is_case_and_space_insensitive(self):
+        from suwayomi.service import resolve_source_ref
+        src, reason, _ = resolve_source_ref(self._sources(), "  mangadex (zh-hans) ")
+        assert (src.id, reason) == ("2", "ok")
+
+    def test_unique_core_name_and_prefix(self):
+        from suwayomi.service import resolve_source_ref
+        assert resolve_source_ref(self._sources(), "再漫画")[0].id == "3"
+        assert resolve_source_ref(self._sources(), "再")[0].id == "3"
+        assert resolve_source_ref(self._sources(), "Copy")[0].id == "4"
+
+    def test_shared_extension_name_is_ambiguous(self):
+        from suwayomi.service import resolve_source_ref
+        src, reason, candidates = resolve_source_ref(self._sources(), "MangaDex")
+        assert src is None and reason == "ambiguous"
+        assert "MangaDex (UR)" in candidates
+
+    def test_id_escape_hatch_accepts_fullwidth(self):
+        from suwayomi.service import resolve_source_ref
+        src, reason, _ = resolve_source_ref(self._sources(), "ＩＤ：２")
+        assert (src.id, reason) == ("2", "ok")
+
+    def test_local_source_never_resolves(self):
+        from suwayomi.service import resolve_source_ref
+        assert resolve_source_ref(self._sources(), "Local source")[:2] == (None, "no_match")
+
+    def test_blocklist_filter_removes_only_unique_matches(self):
+        from suwayomi.service import filter_blocked_sources
+        sources = self._sources()
+        blocked = filter_blocked_sources(sources, ["再漫画", "MangaDex", "不存在"])
+        assert [s.id for s in blocked] == ["0", "1", "2", "4"]
+
+
 class TestSearchBestMatch:
 
     @pytest.mark.asyncio

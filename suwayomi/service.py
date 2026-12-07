@@ -12,7 +12,7 @@ import opencc
 from astrbot.api import logger
 
 from . import PLUGIN_NAME
-from .config import get_config_value
+from .config import config_str_list, get_config_value
 from .client import MangaNotFoundError, SuwayomiError
 from .models import Chapter, Manga, Source
 from .ranking import looks_truncated, rank_items
@@ -467,6 +467,146 @@ def match_source_hint(sources: list[Source], hint: str) -> Source | None:
         ):
             return src
     return None
+
+
+_source_ref_warnings: set[tuple[str, str]] = set()
+
+
+def reset_source_selection_warnings() -> None:
+    """Forget one-time source-ref warnings (after a config save or in tests)."""
+    _source_ref_warnings.clear()
+
+
+def _normalize_source_text(value: Any) -> str:
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def _source_display_core(display_name: str) -> str:
+    return re.sub(r"\s*\([^)]*\)\s*$", "", display_name or "").strip()
+
+
+def _source_candidates(matches: list[Source]) -> list[str]:
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for source in matches:
+        name = source.display_name or source.name
+        if name in seen:
+            continue
+        seen.add(name)
+        candidates.append(name)
+        if len(candidates) >= 5:
+            break
+    return candidates
+
+
+def _warn_source_ref(
+    kind: str, ref: str, reason: str, candidates: list[str]
+) -> None:
+    key = (kind, ref)
+    if key in _source_ref_warnings:
+        return
+    _source_ref_warnings.add(key)
+    if reason == "ambiguous":
+        detail = "匹配到多个源（" + "、".join(candidates) + "）"
+    elif reason == "no_match":
+        detail = "未匹配到任何源"
+    else:
+        detail = "引用为空或格式无效"
+    logger.warning(f"[{_PLUGIN_NAME}] {kind}源引用「{ref}」{detail}，已跳过该项")
+
+
+def resolve_source_ref(
+    sources: list[Source], ref: str
+) -> tuple[Source | None, str, list[str]]:
+    """Resolve a display-name or ``ID:<id>`` reference to one source.
+
+    Returns ``(source, reason, candidates)`` where reason is one of
+    ``ok``/``no_match``/``ambiguous``/``invalid``. Local (id "0") never
+    resolves. Exact tiers run before prefix matching, and prefix candidates
+    must be unique; command hints deliberately keep their own first-match
+    semantics.
+    """
+    usable = [source for source in sources if str(source.id) != "0"]
+    norm = _normalize_source_text(ref)
+    if not norm:
+        return None, "invalid", []
+
+    id_match = re.fullmatch(r"id:\s*(\d+)", norm)
+    if id_match:
+        target = id_match.group(1)
+        for source in usable:
+            if str(source.id) == target:
+                return source, "ok", []
+        return None, "no_match", []
+
+    exact = [
+        source
+        for source in usable
+        if _normalize_source_text(source.display_name) == norm
+    ]
+    if len(exact) == 1:
+        return exact[0], "ok", []
+    if len(exact) > 1:
+        return None, "ambiguous", _source_candidates(exact)
+
+    exact = [
+        source for source in usable if _normalize_source_text(source.name) == norm
+    ]
+    if len(exact) == 1:
+        return exact[0], "ok", []
+    if len(exact) > 1:
+        return None, "ambiguous", _source_candidates(exact)
+
+    exact = [
+        source
+        for source in usable
+        if _normalize_source_text(_source_display_core(source.display_name)) == norm
+    ]
+    if len(exact) == 1:
+        return exact[0], "ok", []
+    if len(exact) > 1:
+        return None, "ambiguous", _source_candidates(exact)
+
+    prefixed = [
+        source
+        for source in usable
+        if any(
+            _normalize_source_text(value).startswith(norm)
+            for value in (
+                source.name,
+                source.display_name,
+                _source_display_core(source.display_name),
+            )
+        )
+    ]
+    if len(prefixed) == 1:
+        return prefixed[0], "ok", []
+    if len(prefixed) > 1:
+        return None, "ambiguous", _source_candidates(prefixed)
+    return None, "no_match", []
+
+
+def filter_blocked_sources(
+    sources: list[Source], blocklist: list[str] | tuple[str, ...]
+) -> list[Source]:
+    """Drop explicitly blocked sources; ambiguous refs never block anything."""
+    blocked: set[str] = set()
+    for raw_ref in blocklist or ():
+        ref = str(raw_ref)
+        source, reason, candidates = resolve_source_ref(sources, ref)
+        if source is not None:
+            blocked.add(str(source.id))
+            continue
+        _warn_source_ref("屏蔽", ref, reason, candidates)
+    return [source for source in sources if str(source.id) not in blocked]
+
+
+def visible_sources_for_config(sources: list[Source], config: dict) -> list[Source]:
+    return filter_blocked_sources(
+        sources,
+        config_str_list(get_config_value(config, "search_source_blocklist", [])),
+    )
 
 
 def _bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:

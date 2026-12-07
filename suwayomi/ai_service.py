@@ -17,6 +17,8 @@ from .service import (
     get_or_fetch_chapters,
     sanitize_for_message,
     select_search_sources,
+    select_search_sources_for_config,
+    visible_sources_for_config,
 )
 
 from astrbot.api import logger
@@ -163,6 +165,7 @@ async def search_manga_for_agent(
         return {"success": False, "error": "query 不能为空", "results": []}
 
     sources = await client.get_sources()
+    sources = visible_sources_for_config(sources, config)
     max_sources = _bounded_int(get_config_value(config, "ai_max_sources", 5), 5, 1, 10)
     per_source_limit = _bounded_int(
         get_config_value(config, "ai_results_per_source", 5), 5, 1, 20
@@ -175,11 +178,11 @@ async def search_manga_for_agent(
     if search_all_sources:
         target_sources = [source for source in sources if str(source.id) != "0"]
     else:
-        target_sources = select_search_sources(
+        target_sources = select_search_sources_for_config(
             sources,
-            source_hint,
-            get_config_value(config, "default_source_id", 0),
-            max_sources,
+            config,
+            source_hint=source_hint,
+            max_sources=max_sources,
         )
     if not target_sources:
         return {

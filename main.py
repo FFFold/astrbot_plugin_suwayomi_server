@@ -68,12 +68,14 @@ from .suwayomi.service import (
     refresh_truncated_titles,
     resolve_chapter,
     resolve_manga,
+    reset_source_selection_warnings,
     sanitize_for_message,
     search_best_match,
-    select_search_sources,
+    select_search_sources_for_config,
     split_search_query,
     ttl_cache_lookup,
     ttl_cache_store,
+    visible_sources_for_config,
 )
 from .suwayomi.t2i import make_endpoint_renderer, normalize_endpoint
 from .suwayomi.updater import check_updates as _check_updates
@@ -719,6 +721,7 @@ class SuwayomiPlugin(Star):
         self._card_cache.clear()
         self._card_cooldown_until = 0.0
         self._t2i_endpoint_warned = False
+        reset_source_selection_warnings()
 
     async def _render_card_result(self, tmpldata: dict) -> str | None:
         """Render one card to a local file; return path or None on failure.
@@ -895,6 +898,10 @@ class SuwayomiPlugin(Star):
             if not sources:
                 yield event.plain_result("未找到已安装的漫画源，请在 Suwayomi WebUI 中安装扩展。")
                 return
+            sources = visible_sources_for_config(sources, self.config)
+            if not sources:
+                yield event.plain_result("当前没有可用的漫画源。")
+                return
             lines = ["📚 已安装的漫画源:"]
             for i, src in enumerate(sources, 1):
                 lines.append(f"  [{i}] {sanitize_for_message(src.display_name, limit=40)} ({src.lang})")
@@ -922,6 +929,10 @@ class SuwayomiPlugin(Star):
             if not sources:
                 yield event.plain_result("未找到已安装的漫画源。")
                 return
+            sources = visible_sources_for_config(sources, self.config)
+            if not sources:
+                yield event.plain_result("当前没有可用的漫画源。")
+                return
 
             search_query = keyword
             target_sources: list = []
@@ -937,13 +948,10 @@ class SuwayomiPlugin(Star):
                         "可用「漫画 源」查看全部源。"
                     )
             if not target_sources:
-                # Same selection as the AI tool path: skip the local source and
-                # prefer distinct extensions before language variants.
-                target_sources = select_search_sources(
-                    sources,
-                    "",
-                    get_config_value(self.config, "default_source_id", 0),
-                    max_sources=5,
+                # Same selection as the AI tool path: skip the local source,
+                # apply deployment preferences (priority/language/blocklist).
+                target_sources = select_search_sources_for_config(
+                    sources, self.config
                 )
 
             ranking_on = self._config_bool(
@@ -1332,6 +1340,13 @@ class SuwayomiPlugin(Star):
                 return
 
             sources = await self.client.get_sources()
+            if not sources:
+                yield event.plain_result("未找到已安装的漫画源。")
+                return
+            sources = visible_sources_for_config(sources, self.config)
+            if not sources:
+                yield event.plain_result("当前没有可用的漫画源。")
+                return
             src_map = {
                 str(s.id): sanitize_for_message(s.display_name, limit=40)
                 for s in sources

@@ -1,7 +1,7 @@
 name: astrbot_plugin_suwayomi_server
 author: Fold
 desc: 为 Astrbot 提供漫画搜索、阅读、下载和订阅更新推送能力，基于强大的 Suwayomi-Server 后端！
-version: "0.8.2"
+version: "0.8.3"
 repo: https://github.com/FFFold/astrbot_plugin_suwayomi_server
 display_name: Suwayomi 漫画助手
 short_desc: 漫画搜索、阅读、订阅更新推送
@@ -13,7 +13,7 @@ tags:
   - 漫画
   - 订阅推送
 social_link: https://github.com/FFFold
-astrbot_version: ">=4.24.1,<5"
+astrbot_version: ">=4.16,<5"
 support_platforms:
   - aiocqhttp
   - qq_official

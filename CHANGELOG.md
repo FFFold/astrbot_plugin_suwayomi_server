@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-09
+
+### Changed
+
+- **插件元数据补全** — `metadata.yaml` 新增市场分类 `entertainment`、搜索标签、作者主页、项目 / 问题 / 文档链接，以及 `astrbot_version: ">=4.16,<5"` 兼容范围声明
+- **支持平台扩至 19 个** — `support_platforms` 由 8 个补齐到 19 个：新增 QQ 官方 Webhook、企业微信智能机器人、微信公众号、个人微信、Satori、Misskey、LINE、Matrix、Mattermost、WebChat
+- **声明可视化视图** — `views` 声明 `pages/dashboard` 面板，WebUI 侧栏显示「漫画面板」及描述，不再回退为目录名 `dashboard`（面板本身需 AstrBot ≥ 4.24.1，低版本核心会忽略该声明，不影响其他功能）
+
 ## [0.8.2] - 2026-12-07
 
 ### Added

@@ -14,8 +14,8 @@
     <img src="https://img.shields.io/badge/AstrBot-%3E%3D4.16-blue?style=flat-square" alt="AstrBot >= 4.16">
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
     <img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="License AGPL-3.0">
-    <img src="https://img.shields.io/badge/version-0.8.2-8A2BE2?style=flat-square" alt="Version 0.8.2">
-    <img src="https://img.shields.io/badge/support-8%20platforms-green?style=flat-square" alt="8 platforms">
+    <img src="https://img.shields.io/badge/version-0.8.3-8A2BE2?style=flat-square" alt="Version 0.8.3">
+    <img src="https://img.shields.io/badge/support-19%20platforms-green?style=flat-square" alt="19 platforms">
   </p>
   <p align="center">
     <b>⭐ 如果这个项目对你有帮助，欢迎 <a href="https://github.com/FFFold/astrbot_plugin_suwayomi_server">Star</a> 支持！</b>
@@ -43,8 +43,8 @@
 | 🏷️ | **版本分组** | 章节列表按连载 / 单行本 / 汉化版分组，重复编号可用章节名或 ID 指定 |
 | 🔐 | **多种认证** | 支持无认证 / Basic / JWT 三种 Suwayomi 认证模式 |
 | 🖼️ | **灵活发图** | 直接引用 URL 或先下载到本地再发送，适配不同网络环境 |
-| 🌐 | **多平台** | 支持 aiocqhttp / Telegram / QQ官方 / 企业微信 / 飞书 / Discord / Slack / KOOK |
-| 🖥️ | **管理面板** | AstrBot WebUI 内嵌仪表盘：连接状态总览、订阅管理、配置编辑 |
+| 🌐 | **多平台** | 支持 aiocqhttp / Telegram / QQ 官方 / 企业微信 / 飞书 / Discord / Slack / KOOK 等 19 个平台 |
+| 🖥️ | **管理面板** | AstrBot WebUI 内嵌仪表盘：连接状态总览、订阅管理、配置编辑（需 AstrBot ≥ 4.24.1） |
 
 ---
 

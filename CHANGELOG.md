@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-28
+
+### Fixed
+
+- **漫画简介不再夹杂扩展元数据** — 卡片与 AI 摘要会从 Suwayomi 返回的简介中剥离 keiyoushi 扩展在 tachiyomix 1.7 迁移后回退拼接的评分、浏览/收藏统计、额外信息、别名与外部链接段，只保留简介正文；干净简介原样保留且幂等，原始 `Manga.description` 不被修改，Suwayomi 未来支持 1.7 字段后自动兼容
+
 ## [0.8.3] - 2026-12-09
 
 ### Changed

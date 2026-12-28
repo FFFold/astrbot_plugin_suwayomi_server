@@ -66,6 +66,15 @@ def test_clean_description_strips_html_and_whitespace():
     assert clean_description(raw) == "少年吞下了诅咒的手指， 踏上讨伐&之路。"
 
 
+def test_clean_description_strips_extension_metadata():
+    raw = (
+        "👁 808,601 · 🔖 11,087\n\n"
+        "大正年间，恶鬼横行。\n\n"
+        "**Alternative Names:**\n- 鬼灭之刃"
+    )
+    assert clean_description(raw) == "大正年间，恶鬼横行。"
+
+
 def test_clean_description_truncates_with_ellipsis():
     text = "字" * 500
     cleaned = clean_description(text, max_chars=100)

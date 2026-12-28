@@ -21,6 +21,7 @@ from astrbot.api import logger
 
 from . import PLUGIN_NAME
 from .chapter_view import ChapterLine, line_weight
+from .description import extract_synopsis
 from .service import STATUS_EMOJI
 
 if TYPE_CHECKING:
@@ -60,7 +61,10 @@ def clean_description(text: Any, max_chars: int = SYNOPSIS_MAX_CHARS) -> str:
     """
     if not text or max_chars <= 0:
         return ""
-    cleaned = _SCRIPT_STYLE_RE.sub(" ", str(text))
+    extracted = extract_synopsis(text)
+    if not extracted:
+        return ""
+    cleaned = _SCRIPT_STYLE_RE.sub(" ", extracted)
     cleaned = _BLOCK_TAG_RE.sub(" ", cleaned)
     cleaned = _HTML_TAG_RE.sub("", cleaned)
     cleaned = html.unescape(cleaned)

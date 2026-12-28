@@ -15,12 +15,29 @@ from suwayomi.ai_service import (
     get_chapters_for_agent,
     get_subscriptions_for_agent,
     is_successful_conversation_reset,
+    manga_to_agent_dict,
     search_manga_for_agent,
     select_search_sources,
     subscribe_manga_for_agent,
     unsubscribe_manga_for_agent,
 )
 from suwayomi.models import Chapter, Manga, SearchResult, Source
+
+
+def test_manga_to_agent_dict_strips_extension_metadata():
+    manga = Manga(
+        id=1,
+        source_id=1,
+        url="",
+        title="一拳超人",
+        description=(
+            "👁 120 · 🔖 7\n\n"
+            "兴趣使然成为英雄的琦玉\n\n"
+            "**Alternative Names:**\n- One Punch Man"
+        ),
+    )
+    assert manga_to_agent_dict(manga)["description"] == "兴趣使然成为英雄的琦玉"
+    assert manga.description.startswith("👁")
 
 
 def test_chapter_to_agent_dict_includes_scanlator():

@@ -7,6 +7,7 @@ import unicodedata
 from typing import Any
 
 from .config import config_bool, get_config_value
+from .description import extract_synopsis
 from .models import Chapter, Manga, Source
 from .ranking import score_title
 from .service import (
@@ -114,7 +115,7 @@ class AiInteractionState:
 
 
 def manga_to_agent_dict(manga: Manga, source_name: str | None = None) -> dict:
-    description = (manga.description or "").strip()
+    description = extract_synopsis(manga.description).strip()
     return {
         "manga_id": manga.id,
         "source_id": manga.source_id,

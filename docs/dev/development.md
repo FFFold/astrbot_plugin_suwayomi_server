@@ -208,7 +208,7 @@ bgm.tv 模糊搜索解析官方译名/别名（top-5 条目 + 日文字形变体
 #### `suwayomi/cards.py` — 指令结果卡片（T2I 渲染）
 
 - `CARD_TEMPLATE` — 单个 Jinja2 HTML 模板字符串，含 7 种卡片变体（搜索/订阅确认/批量订阅/我的订阅/更新/章节头部/章节续卡），远程 T2I 服务端原生渲染
-- `build_*` 数据准备纯函数 — 生成 `tmpldata`，标题/章节名等用户可控文本统一 `html.escape()`；漫画简介经 `clean_description` 清洗（去 HTML 标签/实体、折叠空白、截断）后转义，章节列表、订阅确认、更新通知卡片均展示；`build_chapter_card(manga, page, page_no, page_count)` 把 `chapter_view` 的一页 `ChapterLine` 渲染成一张卡（三列；版本头 `▼ 名称` + `N 话 · 更新 日期`；跨列时插入灰色 `名称（续）` 虚线条；第一页带完整表头，续页用 `章节续 (i/n)` 迷你头部）
+- `build_*` 数据准备纯函数 — 生成 `tmpldata`，标题/章节名等用户可控文本统一 `html.escape()`；漫画简介先经 `description.extract_synopsis` 剥离扩展回退元数据，再由 `clean_description` 清洗（去 HTML 标签/实体、折叠空白、截断）后转义，章节列表、订阅确认、更新通知卡片均展示；`build_chapter_card(manga, page, page_no, page_count)` 把 `chapter_view` 的一页 `ChapterLine` 渲染成一张卡（三列；版本头 `▼ 名称` + `N 话 · 更新 日期`；跨列时插入灰色 `名称（续）` 虚线条；第一页带完整表头，续页用 `章节续 (i/n)` 迷你头部）
 - `embed_covers(client, items)` — 复用 `utils/downloader.download_images` 并发下载封面（带认证头，同源策略与 `download_cover` 一致），PIL 压缩为 320px 宽 JPEG 后以 base64 data URL 嵌入；失败置 `cover_data_url=None`（模板渲染占位块）
 - `render_card(html_render, tmpldata, timeout)` — `asyncio.wait_for` 包裹 `html_render(return_url=False)`，880px 宽 JPEG q95、1.8x 设备像素比（约 1584px 物理宽）；任何异常/超时返回 `None`（调用方回退纯文本）
 - `CardCache` — 以 `sha1(tmpldata)` 为键的 TTL 内存缓存（默认 600s），避免相同查询重复渲染；缓存文件由 `schedule_cleanup_file` 延后清理

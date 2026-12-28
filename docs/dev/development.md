@@ -18,6 +18,7 @@ astrbot_suwayomi_server/
 │   ├── models.py              # 数据模型定义
 │   ├── service.py             # 业务逻辑层（漫画/章节解析、搜索选源、缓存策略、格式化）
 │   ├── chapter_view.py        # 章节列表展示模型（scanlator 分组、版本组头、按版本分页、文本行）
+│   ├── description.py         # 简介提取纯函数（剥离 tachiyomix 1.7 回退元数据，CJK/emoji 保留）
 │   ├── ranking.py             # 搜索相关度打分器（归一化 + 五级证据，纯函数零依赖）
 │   ├── bangumi.py             # Bangumi 别名解析（简称→官方名、镜像回退链、探针构建）
 │   ├── cards.py               # 指令结果卡片（T2I 模板、数据准备、简介清洗、封面嵌入、渲染缓存）
@@ -69,6 +70,7 @@ astrbot_suwayomi_server/
 │   ├── test_command_wiring.py # 阅读/下载 调用点透传 index_lookup 的回归守卫
 │   ├── helpers.py             # 测试助手（事件/章节构造等）
 │   ├── test_cards.py          # 卡片模块单元测试（数据准备/封面嵌入/渲染/缓存）
+│   ├── test_description.py    # 简介提取单元测试（tachiyomix 1.7 回退元数据剥离/干净简介不变）
 │   ├── test_card_commands.py  # 命令卡片路径回归测试
 │   ├── test_live_skip.py      # live 探活助手单元测试
 │   ├── test_t2i.py            # 独立 T2I 端点客户端单元测试（URL 归一化/请求/落盘）
@@ -181,6 +183,10 @@ bgm.tv 模糊搜索解析官方译名/别名（top-5 条目 + 日文字形变体
 - `paginate(lines)` — 按版本边界装箱（每页权重预算 `CHAPTER_PAGE_WEIGHT=130`，列首续标题在渲染时另计、至多 +2）；整组放不下但不超过一页时另起一页，超一页的版本组内均衡切分并在续页重复 `（续）` 版本头；无版本头的单版本列表按权重直接切页
 - `chunk_page(page, limit=1500)` / `fmt_text_line(line)` — 文本消息切分（续消息重复版本头、消息不以版本头结尾）与单行格式化
 - `fmt_upload_date(ts)` — 兼容毫秒/秒时间戳，0/非法值返回空串；本地时区，同年 `%m-%d`、跨年 `%Y-%m-%d`
+
+#### `suwayomi/description.py` — 简介提取
+
+纯函数 `extract_synopsis(text)`：剥离 keiyoushi 扩展在旧版宿主（Extension API 1.6 / Suwayomi）上通过 `MarkdownDescription` 写回 description 的评分/统计头、`**Label:**` 额外信息、`**Alternative Names:**`、`**Links:**` 段；仅匹配已知生成格式，干净简介原样返回且幂等。卡片渲染与 AI 摘要共用，原始 `Manga.description` 不被修改。
 
 #### `suwayomi/ai_service.py` / `suwayomi/ai_tools.py` — Agent Tool 层
 
